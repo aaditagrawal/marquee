@@ -21,7 +21,9 @@ internal class FakeHomeServer : AutoCloseable {
     /** Request names that answer HTTP [failingCode]. */
     @Volatile var failing = emptySet<String>()
     @Volatile var failingCode = 500
-    /** Connections close without an answer. */
+    /** Request names whose connection closes without an answer. */
+    @Volatile var dropping = emptySet<String>()
+    /** Every connection closes without an answer. */
     @Volatile var down = false
     /** Requests are accepted and never answered. */
     @Volatile var hanging = false
@@ -42,7 +44,7 @@ internal class FakeHomeServer : AutoCloseable {
                     else -> "catalog"
                 }
                 requests += name
-                if (down) return MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
+                if (down || name in dropping) return MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
                 if (hanging) return MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE)
                 if (name in failing) return MockResponse().setResponseCode(failingCode)
                 val items = when (name) {

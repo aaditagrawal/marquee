@@ -52,6 +52,14 @@ class HomeRepositoryTest {
         assertEquals("film7", saved.row("recent")!!.items.first().id)
     }
 
+    @Test fun aRefusedShelfDoesNotHideALostConnection() {
+        fetch()
+        server.failing = setOf("/UserItems/Resume")
+        assertFalse(fetch().failure!!.isConnectivityFailure())
+        server.dropping = setOf("/Shows/NextUp")
+        assertTrue(fetch().failure!!.isConnectivityFailure())
+    }
+
     @Test fun aStartingServerCountsAsAwayAndARefusalDoesNot() {
         server.failing = setOf("/System/Info/Public")
         fun ask() = runBlocking { runCatching { JellyfinRepository.publicInfo() } }

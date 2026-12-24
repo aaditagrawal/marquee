@@ -152,8 +152,13 @@ object HomeRepository {
             val saved = persist(ctx, snapshot)
             if (download?.isSuccess == true) CatalogRepository.remember(ctx, stamp.getOrDefault(""), saved)
         }
-        Refresh(snapshot, listOf(resume, nextUp, views, stamp, download).firstNotNullOfOrNull { it?.exceptionOrNull() },
-            listOf(becauseResult, collectionsResult).firstNotNullOfOrNull { it.exceptionOrNull() })
+        Refresh(snapshot, failureOf(listOf(resume, nextUp, views, stamp, download)), failureOf(listOf(becauseResult, collectionsResult)))
+    }
+
+    /** A lost connection wins over a refusal, because only the first is asked again once the server is back. */
+    private fun failureOf(results: List<Result<*>?>): Throwable? {
+        val failures = results.mapNotNull { it?.exceptionOrNull() }
+        return failures.firstOrNull { it.isConnectivityFailure() } ?: failures.firstOrNull()
     }
 
     private suspend fun <T> attempt(block: suspend () -> T): Result<T> =
