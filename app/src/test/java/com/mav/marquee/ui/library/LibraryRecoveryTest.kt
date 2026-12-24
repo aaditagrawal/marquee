@@ -41,6 +41,8 @@ class LibraryRecoveryTest {
     @After fun cleanup() { server.close(); ServerStatus.reset() }
 
     private fun requests(path: String) = server.requests.count { it == path }
+    /** Runs the main looper between checks; waitUntil alone only advances the Compose clock. */
+    private fun waitFor(condition: () -> Boolean) = compose.waitUntil(15_000) { compose.waitForIdle(); condition() }
     /** Drives the model without a composition. */
     private fun await(message: String, condition: () -> Boolean) {
         val deadline = System.nanoTime() + 15_000_000_000
@@ -76,11 +78,11 @@ class LibraryRecoveryTest {
             SideEffect { input.requestInputMode(InputMode.Keyboard) }
             CompositionLocalProvider(LocalNavigator provides nav) { LibraryScreen("offline-recovery", "Movies", "movies") }
         }
-        compose.waitUntil(15_000) { model.error != null && model.retryFocused }
+        waitFor { model.error != null && model.retryFocused }
 
         server.fail = false
         ServerStatus.unreachable(); ServerStatus.reachable()
-        compose.waitUntil(15_000) { model.itemAt(0) != null }
+        waitFor { model.itemAt(0) != null }
         compose.waitForIdle()
         Assert.assertNull(model.error)
         compose.onNode(isFocused() and hasAnyAncestor(hasTestTag("library/0")), useUnmergedTree = true).assertExists()

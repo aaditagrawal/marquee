@@ -45,6 +45,7 @@ internal object JfApi {
     private val json = Json { ignoreUnknownKeys = true }
     private val JSON = "application/json".toMediaType()
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class) // ConnectionRecovery
     private suspend fun call(req: Request): JsonElement? = withContext(Dispatchers.IO) {
         try {
             Env.http.newBuilder().callTimeout(10, java.util.concurrent.TimeUnit.SECONDS).build().newCall(req).execute().use { r ->

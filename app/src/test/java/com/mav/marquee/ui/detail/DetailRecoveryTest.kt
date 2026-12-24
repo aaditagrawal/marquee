@@ -41,6 +41,8 @@ class DetailRecoveryTest {
 
     private fun titleRequests() = server.requests.count { it == "/Items/${OfflineFixtures.SERIES_ID}" }
     private fun recover() { ServerStatus.unreachable(); ServerStatus.reachable() }
+    /** Runs the main looper between checks; waitUntil alone only advances the Compose clock. */
+    private fun waitFor(condition: () -> Boolean) = compose.waitUntil(15_000) { compose.waitForIdle(); condition() }
     /** Drives the model without a composition. */
     private fun await(message: String, condition: () -> Boolean) {
         val deadline = System.nanoTime() + 15_000_000_000
@@ -79,11 +81,11 @@ class DetailRecoveryTest {
             SideEffect { input.requestInputMode(InputMode.Keyboard) }
             CompositionLocalProvider(LocalNavigator provides nav) { DetailScreen(OfflineFixtures.SERIES_ID) }
         }
-        compose.waitUntil(15_000) { model.error != null && model.focus.last == "retry" }
+        waitFor { model.error != null && model.focus.last == "retry" }
 
         // Still down: the page keeps its message and its focused Retry button.
         recover()
-        compose.waitUntil(15_000) { titleRequests() == 2 }
+        waitFor { titleRequests() == 2 }
         repeat(10) { Thread.sleep(20); compose.waitForIdle() }
         Assert.assertEquals("One recovery is one attempt", 2, titleRequests())
         Assert.assertNotNull(model.error)
@@ -91,7 +93,7 @@ class DetailRecoveryTest {
 
         server.fail = false
         recover()
-        compose.waitUntil(15_000) { model.item != null && model.currentEpisodes != null && model.focus.last == "play" }
+        waitFor { model.item != null && model.currentEpisodes != null && model.focus.last == "play" }
         Assert.assertNull(model.error)
         val loaded = titleRequests()
         recover()

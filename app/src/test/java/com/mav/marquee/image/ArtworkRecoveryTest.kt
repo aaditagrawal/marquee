@@ -48,25 +48,27 @@ class ArtworkRecoveryTest {
     private fun requests(): Int { val path = url.toHttpUrl().encodedPath; return server.requests.count { it == path } }
     private fun recover() { ServerStatus.unreachable(); ServerStatus.reachable() }
     private fun showsFailure() = compose.onAllNodes(failedTile, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+    /** Runs the main looper between checks; waitUntil alone only advances the Compose clock. */
+    private fun waitFor(condition: () -> Boolean) = compose.waitUntil(10_000) { compose.waitForIdle(); condition() }
     /** Long enough for a local request that should not happen to show up. */
     private fun settle() { repeat(10) { Thread.sleep(30); compose.waitForIdle() } }
 
     @Test fun failedImageRetriesOncePerRecoveryAndALoadedImageNever() {
         server.failImages = true
         compose.setContent { RemoteImage(url, Modifier.size(160.dp, 240.dp)) }
-        compose.waitUntil(10_000) { showsFailure() }
+        waitFor { showsFailure() }
         settle()
         Assert.assertEquals("A failed image must not poll", 1, requests())
 
         recover()
-        compose.waitUntil(10_000) { requests() == 2 }
+        waitFor { requests() == 2 }
         settle()
         Assert.assertEquals("One recovery is one attempt", 2, requests())
         Assert.assertTrue(showsFailure())
 
         server.failImages = false
         recover()
-        compose.waitUntil(10_000) { !showsFailure() }
+        waitFor { !showsFailure() }
         Assert.assertEquals(3, requests())
         Assert.assertNotNull(MarqueeImages.cached(url))
 
@@ -85,9 +87,9 @@ class ArtworkRecoveryTest {
             holder.addView(card)
             card.bind(item, false, MarqueeDims.PosterWidth, 480f, CardCaptionLayouts.caption(item, MarqueeDims.PosterWidth.value), null)
         }
-        compose.waitUntil(10_000) { card.artworkFailed }
+        waitFor { card.artworkFailed }
         recover()
-        compose.waitUntil(10_000) { requests() == 2 }
+        waitFor { requests() == 2 }
         settle()
         Assert.assertEquals("One recovery is one attempt", 2, requests())
 
@@ -98,7 +100,7 @@ class ArtworkRecoveryTest {
 
         server.failImages = false
         compose.runOnIdle { holder.addView(card) }
-        compose.waitUntil(10_000) { !card.artworkFailed }
+        waitFor { !card.artworkFailed }
         Assert.assertEquals("The missed recovery is used on return", 3, requests())
         recover()
         settle()
@@ -121,7 +123,7 @@ class ArtworkRecoveryTest {
             holder.addView(card)
             card.bind(item, false, MarqueeDims.PosterWidth, 480f, CardCaptionLayouts.caption(item, MarqueeDims.PosterWidth.value), null)
         }
-        compose.waitUntil(10_000) { card.artworkFailed }
+        waitFor { card.artworkFailed }
         compose.runOnIdle { card.clear() }
         recover()
         settle()

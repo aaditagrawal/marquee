@@ -23,8 +23,8 @@ uv run --no-project python tools/publish_manifest.py --write
 ```
 
 - Files: **411** (including this manifest)
-- Total size: **18,849,835 bytes** (excluding this manifest)
-- SHA-256 of the sorted listing: `d7a686e4e920e9be0847b0ff9eef95cf8dbe64023d56c8f53471578a16632f6a`
+- Total size: **18,847,161 bytes** (excluding this manifest)
+- SHA-256 of the sorted listing: `daead46506ab864e5dff256457004b94192b5aecec39994ed62f3cc2738267d8`
 
 The listing is the `sha256sum` output for every file except this manifest, one
 `<sha256><two spaces><path><newline>` line per file in the order below, hashed as UTF-8.
@@ -98,7 +98,7 @@ This manifest cannot contain its own hash, so it is listed without one.
 | `app/src/main/java/com/mav/marquee/player/DeviceCapabilities.kt` | 3,739 | `a521ac89f40b2a39be1e00180240970b9907824c19b8da03c49bf9e0e673c4ee` |
 | `app/src/main/java/com/mav/marquee/player/DeviceProfile.kt` | 17,724 | `834dcc6924de61107918ffa6f9fd200c59466eaa5ac27cc117efc37689053944` |
 | `app/src/main/java/com/mav/marquee/player/ExactPlaybackStart.kt` | 835 | `1c01fbf4dfc7dc7b5b69f43bf15d6dd97ed03f970b5dbfb228f149982154513f` |
-| `app/src/main/java/com/mav/marquee/player/JfApi.kt` | 8,191 | `ed1b23d7b69f23f232c7159881e95195d7a31f67ef01c56ea2e3de73a07d1466` |
+| `app/src/main/java/com/mav/marquee/player/JfApi.kt` | 8,292 | `da0a35c01bd10f613c578ec5b0cf9a3f41de5a12a22b9ef79c6b0b759723cb7a` |
 | `app/src/main/java/com/mav/marquee/player/LatestAtRate.kt` | 1,006 | `ca940279cd01a33b76a4d19a41bc08bbdcd64f66fa411399ed7e2be312cea805` |
 | `app/src/main/java/com/mav/marquee/player/MarqueeRenderersFactory.kt` | 16,134 | `87e63cd06d3cf8234a521dc6fabe245241a220bf4d793499742589354727f189` |
 | `app/src/main/java/com/mav/marquee/player/OsdViews.kt` | 8,683 | `6748137f311119f3469f74b32fe8b94aa12b98772c5a4c31c8413d6dc366f66e` |
@@ -213,7 +213,7 @@ This manifest cannot contain its own hash, so it is listed without one.
 | `app/src/test/java/com/mav/marquee/data/ServerMoveTest.kt` | 8,744 | `835a5fe834ce40e0d7bce5b945af4861674793ffe9243ea024287b359b5e05c3` |
 | `app/src/test/java/com/mav/marquee/data/ServerProbeTest.kt` | 8,879 | `29460e2593a819bf864b627dc50b7625a6477c87f5ec7fb4641db28f29284d2d` |
 | `app/src/test/java/com/mav/marquee/data/ServerStatusTest.kt` | 730 | `2d8f84cc16f6e35a3bcc117b5052866f5a9c9aac2a9debab8e16e63fecc1f9bd` |
-| `app/src/test/java/com/mav/marquee/image/ArtworkRecoveryTest.kt` | 5,682 | `d8ae55573bc346f5aec653679a35703062bf7ba1842951c4aa3dfbd58bfe52e5` |
+| `app/src/test/java/com/mav/marquee/image/ArtworkRecoveryTest.kt` | 5,770 | `aa91f762384f60661e2a3882fbea9f53e2bd7801b2cae64c8a6cae217a9b17bc` |
 | `app/src/test/java/com/mav/marquee/image/DeviceSizingTest.kt` | 1,412 | `4bec3f8c15271b05eb04ca346cc46d8a5015d80382fd4d3ea10891b8dc36005f` |
 | `app/src/test/java/com/mav/marquee/image/HeroArtDiskTest.kt` | 3,964 | `e79d0a5f0aac98ef0960ded57ce5718cdc7d804826f39b5cba8273d8dd080b82` |
 | `app/src/test/java/com/mav/marquee/login/LoginRenderTest.kt` | 3,988 | `6d704a6240f53777718fe38b1dcc80e19c2159e26e0992d263622d8e9a3a6a28` |
@@ -247,14 +247,14 @@ This manifest cannot contain its own hash, so it is listed without one.
 | `app/src/test/java/com/mav/marquee/player/StreamResolverTest.kt` | 23,697 | `57b4bda8dbb6c8d8838c2a68cff64c463f13cb8f5dede5c121332f01e5263d92` |
 | `app/src/test/java/com/mav/marquee/player/TranscodePolicyTest.kt` | 6,388 | `5d0bc82703e801258bc0eb1cc2021bcc839917f4818be9ed01e2ed41f6b8ca8b` |
 | `app/src/test/java/com/mav/marquee/ui/detail/DetailLayoutTest.kt` | 6,771 | `85e82490bf2fb1e3dc1e826ae9fb2650e1a552c568c83b5c51d4b01229651b14` |
-| `app/src/test/java/com/mav/marquee/ui/detail/DetailRecoveryTest.kt` | 4,570 | `2b684baf2f1ea5d0c3873983cd6fc3b9eecf2304b70ecd7c5457fc9cf35645bb` |
+| `app/src/test/java/com/mav/marquee/ui/detail/DetailRecoveryTest.kt` | 4,730 | `d7bc189c4b4897e8c75d5735794c05c7126c74aed2007dbccce12ee14d80749f` |
 | `app/src/test/java/com/mav/marquee/ui/home/CaptionAndPrefetchTest.kt` | 3,380 | `eced7abae029502de80d0147803b1418590b5c55eec6f32e0ef13854a839d2a6` |
 | `app/src/test/java/com/mav/marquee/ui/home/CardFocusWorkTest.kt` | 7,291 | `12c758ab0d4bfe6a409ab76d207e1f0ccbb42bb9cb10e478f2afe316a9bc2658` |
 | `app/src/test/java/com/mav/marquee/ui/home/HomeNavigationTest.kt` | 21,216 | `3257ec06dbf152c8fba498f29cabd039d47f407cee9f644a94f706400c0f89fe` |
 | `app/src/test/java/com/mav/marquee/ui/home/HomeRefreshTest.kt` | 7,557 | `c3eb9f180385595fcacb9e3fe907c6048dcfd06da6447a1bc69cd9f8d58f7adc` |
 | `app/src/test/java/com/mav/marquee/ui/home/InstantFrameAssertions.kt` | 2,033 | `2da26fa453478d318b3776ccf9bdc366ee19d1319d8646c58f8fc61fab789468` |
 | `app/src/test/java/com/mav/marquee/ui/home/RecoveryLoopTest.kt` | 1,958 | `842f23e12ae967b6697b1cb9de740278d88572c971e99ee5f962b2835af60d9b` |
-| `app/src/test/java/com/mav/marquee/ui/library/LibraryRecoveryTest.kt` | 4,062 | `12042781b7e3cc24c50b8183887f9762d05b50481d4517f08699dee90cf094a3` |
+| `app/src/test/java/com/mav/marquee/ui/library/LibraryRecoveryTest.kt` | 4,240 | `7e495caa5d01eb197a27f06867cf40124975adcf3d5f70edf3243847493130ac` |
 | `app/src/test/java/com/mav/marquee/ui/library/ScreenNavigationTest.kt` | 30,290 | `61a91695cb0329298eb2ee37f4da5a325494cf94f54f0cd8136e6058f5caf2df` |
 | `app/src/test/java/com/mav/marquee/ui/library/kit/StreamLabelTest.kt` | 1,370 | `a1411f3a58c0d3badbea4ae33763a0f65af9d7e6f68f1f397923138abae79043` |
 | `app/src/test/resources/home-navigation.json` | 45,066 | `7b84d48f87ab947b3aec1714e8ff37cfcf84c51c1e4bb1bc1ffe285ee70bd54c` |
@@ -292,7 +292,7 @@ This manifest cannot contain its own hash, so it is listed without one.
 | `app/src/test/screenshots/library-error.png` | 34,830 | `4ee80b0487ead49bc0456fe6cabe4e54c5ad236ae19963f4c24372a5ce16fffc` |
 | `app/src/test/screenshots/library-skeleton.png` | 50,326 | `bdbeace9857e15f4d0a2faa8d5e4f9943370d5deeeecdc385b85a292e0f0c44a` |
 | `app/src/test/screenshots/player-episode-skip-intro.png` | 36,646 | `32c1b74ebb9d2356101a8ac0d09bba346991d13969ed964613e272480d7e4e34` |
-| `app/src/test/screenshots/player-error.png` | 28,418 | `65da635d29973649178434bec2948d826bb945408502484ec83eff1bdf128c3f` |
+| `app/src/test/screenshots/player-error.png` | 27,361 | `af77ea92f6ac06948dd9813e01b784acfc30b7c696b58e575fcb4993504fef82` |
 | `app/src/test/screenshots/player-last-episode-osd.png` | 31,050 | `3d3a35ab9ecbda099a35b856be6b358399e73fdd54f4e99a2731c622e5b8d681` |
 | `app/src/test/screenshots/player-loading.png` | 18,425 | `79ba1007425e9d38a857b9ae0f375abe011513c7f606ee146169386b5a19b497` |
 | `app/src/test/screenshots/player-movie-osd.png` | 30,768 | `b5b05d417442901b36bbbacf388c4b6777e0719673c270f15209af8491f6f3dd` |
@@ -303,7 +303,7 @@ This manifest cannot contain its own hash, so it is listed without one.
 | `app/src/test/screenshots/settings-end.png` | 89,663 | `83908cac0b29b3585def92e19b48cdf3d972b1da3abcbd3504ad1bdd39bd0070` |
 | `app/src/test/screenshots/settings-licence-text.png` | 176,624 | `784d786aaedb8cf42ccde6aed222b421495b19260c9751b88fb3a52e08aeedd8` |
 | `app/src/test/screenshots/settings-licences.png` | 125,403 | `b3874f5b5d9080d5a173328108cd0556578a3833cc4f4e6535801a32ab0c590e` |
-| `app/src/test/screenshots/settings.png` | 74,980 | `e39a62bc672066bc9b14f9c19dd5395bd1e6941b815f17dc8f5b8dd8a77907bb` |
+| `app/src/test/screenshots/settings.png` | 73,908 | `77d58666ebb5c7b35645d2435cb35fc12a1769e76bb4fddeca3e565129f758bb` |
 | `app/src/test/screenshots/skip-credits-focused-screen.png` | 15,491 | `d636da7d4199e2aea0816a712aee22cd433883945e8538c0a74c14de7443fc93` |
 | `app/src/test/screenshots/skip-credits-rest.png` | 3,168 | `1c6138c2b47e693afb4e9a16b3f8406b29de619d7162886f0a32497818f490b7` |
 | `bench/README.md` | 11,409 | `dfde4bfefa5513c6e4dc722fd3e2f7f579f3a6cc9117ff367074c71ec16527c2` |
@@ -418,7 +418,7 @@ This manifest cannot contain its own hash, so it is listed without one.
 | `docs/media/screens/series-detail.png` | 1,015,599 | `908d0d818623bd79a65c0aaa7ed955a889e124bb211c6a1b3a83d92217929301` |
 | `docs/media/screens/series-episodes.png` | 489,155 | `8efb33e459baec80abd765dbf5fed78382a6c9f04fde7c5431a7ca63759c52ab` |
 | `docs/media/screens/settings-licences.png` | 125,403 | `b3874f5b5d9080d5a173328108cd0556578a3833cc4f4e6535801a32ab0c590e` |
-| `docs/media/screens/settings.png` | 74,980 | `e39a62bc672066bc9b14f9c19dd5395bd1e6941b815f17dc8f5b8dd8a77907bb` |
+| `docs/media/screens/settings.png` | 73,908 | `77d58666ebb5c7b35645d2435cb35fc12a1769e76bb4fddeca3e565129f758bb` |
 | `docs/media/settings-licences-after.png` | 89,663 | `83908cac0b29b3585def92e19b48cdf3d972b1da3abcbd3504ad1bdd39bd0070` |
 | `docs/media/settings-licences-before.png` | 74,452 | `75d44f43d400a7d67d83bca775354d7916c400d751d448629302f99816dc412e` |
 | `docs/media/settings-licences-closeup.png` | 72,679 | `b493108639f033019b41b87468f48bdd7025afa32bdab07c0a37ef34d3133b74` |
