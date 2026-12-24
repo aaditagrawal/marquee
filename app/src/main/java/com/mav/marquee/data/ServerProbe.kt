@@ -34,9 +34,12 @@ import javax.net.ssl.SSLPeerUnverifiedException
 internal object ServerProbe {
     class Failure(message: String) : IOException(message)
 
+    // An overload, because a suspend lambda as a default argument crashes the Kotlin 2.4.10 compiler here.
+    suspend fun resolve(input: String): Pair<String, PublicSystemInfo> = resolve(input) { fetchPublicInfo(it) }
+
     suspend fun resolve(
         input: String,
-        fetch: suspend (String) -> PublicSystemInfo = { fetchPublicInfo(it) },
+        fetch: suspend (String) -> PublicSystemInfo,
     ): Pair<String, PublicSystemInfo> {
         val candidates = ServerAddress.candidates(input) // throws ServerAddress.Invalid
         var firstError: Throwable? = null
@@ -86,7 +89,8 @@ internal object ServerProbe {
 
     internal fun message(e: Throwable?, explicitScheme: Boolean): String = when (e) {
         is NotJellyfin, is SerializationException -> "That address answered, but it isn't a Jellyfin server. Check the port and any base path (for example /jellyfin)."
-        is HttpException -> if (e.code == 404) "No Jellyfin server at that path. Check the port and any base path (for example /jellyfin)."
+        is HttpException -> if (e.code in 300..399) "That address redirects somewhere else. Enter the server's own address, including https:// and any base path."
+            else if (e.code == 404) "No Jellyfin server at that path. Check the port and any base path (for example /jellyfin)."
             else "The server answered with an error (HTTP ${e.code}). Check the address, or try again later."
         is UnknownHostException -> "Couldn't find that server name. Check the spelling, or use its IP address."
         is SSLException -> if (explicitScheme) "A secure connection couldn't be made. Check that the server uses HTTPS on this port, or use http:// for a server on your home network."
@@ -96,8 +100,15 @@ internal object ServerProbe {
         else -> "Couldn't reach this Jellyfin server. Check the address and connection."
     }
 
+    /** Unauthenticated: without [Session]'s interceptor, no probe can carry the token, whatever its address. */
     private val probeClient by lazy {
-        Session.httpClient.newBuilder().callTimeout(8, TimeUnit.SECONDS).connectTimeout(5, TimeUnit.SECONDS).build()
+        Session.httpClient.newBuilder().apply { interceptors().clear() }
+            .callTimeout(8, TimeUnit.SECONDS).connectTimeout(5, TimeUnit.SECONDS).build()
+    }
+
+    /** [probeClient] without redirects, so an answer always comes from the address that was asked. */
+    internal val strictClient by lazy {
+        probeClient.newBuilder().followRedirects(false).followSslRedirects(false).build()
     }
 
     internal suspend fun fetchPublicInfo(base: String, client: OkHttpClient = probeClient): PublicSystemInfo = withContext(Dispatchers.IO) {

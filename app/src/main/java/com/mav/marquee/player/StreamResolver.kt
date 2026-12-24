@@ -33,6 +33,8 @@ internal class Resolved(
     val streams: List<JsonObject> get() = mediaSource.arr("MediaStreams").objs()
     fun videoStream() = streams.firstOrNull { it.str("Type") == "Video" }
     fun audioStreams() = streams.filter { it.str("Type") == "Audio" }
+    /** An index alone is not enough: a silent source can still carry a default index such as -1. */
+    val hasAudio: Boolean get() = audioIndex != null && audioStreams().any { it.int("Index") == audioIndex }
     fun subtitleStreams() = streams.filter { it.str("Type") == "Subtitle" }
 
     val label: String
@@ -156,7 +158,11 @@ internal object StreamResolver {
                 .appendQueryParameter("h264-videobitdepth", "8")
         } else {
             val hdrSource = video?.str("ColorTransfer") in setOf("smpte2084", "arib-std-b67") && video?.int("DvProfile") != 5
-            b.appendQueryParameter("MaxWidth", limits.hevcMaxWidth.toString()).appendQueryParameter("MaxHeight", limits.hevcMaxHeight.toString())
+            val size = TranscodePolicy.hevcSize(video?.int("Width") ?: 0, video?.int("Height") ?: 0,
+                limits.hevcMaxWidth, limits.hevcMaxHeight)
+            if (size != null) b.appendQueryParameter("Width", size.first.toString()).appendQueryParameter("Height", size.second.toString())
+            b.appendQueryParameter("MaxWidth", (size?.first ?: limits.hevcMaxWidth).toString())
+                .appendQueryParameter("MaxHeight", (size?.second ?: limits.hevcMaxHeight).toString())
                 .appendQueryParameter("hevc-profile", if (hdrSource && limits.hevcMain10) "main10,main" else "main").appendQueryParameter("hevc-level", limits.hevcLevel.toString())
                 .appendQueryParameter("hevc-videobitdepth", if (limits.hevcMain10) "10" else "8")
                 .appendQueryParameter("hevc-rangetype", DeviceProfile.remuxRanges())

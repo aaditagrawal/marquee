@@ -49,10 +49,13 @@ internal class MarqueeRenderersFactory(context: Context) : DefaultRenderersFacto
 
     @Volatile private var needsStartupAudio = false
     @Volatile private var startupAudioReady = false
+    @Volatile private var startupAudioRequired = true
     private var firstPresentableFrameMs = 0L
     private var audioReadyMs = 0L
 
-    fun beginAudioStartup(hasAudio: Boolean) {
+    /** [required] false: after the wait, play without audio instead of failing (no lower level is left). */
+    fun beginAudioStartup(hasAudio: Boolean, required: Boolean = true) {
+        startupAudioRequired = required
         needsStartupAudio = hasAudio
         startupAudioReady = false
         firstPresentableFrameMs = 0L
@@ -217,11 +220,12 @@ internal class MarqueeRenderersFactory(context: Context) : DefaultRenderersFacto
             if (!decodeOnly && needsStartupAudio && !startupAudioReady) {
                 val now = SystemClock.elapsedRealtime()
                 if (firstPresentableFrameMs == 0L) firstPresentableFrameMs = now
-                if (now - firstPresentableFrameMs >= 1_500) {
+                if (now - firstPresentableFrameMs < 1_500) return false
+                if (startupAudioRequired) {
                     throw ExoPlaybackException.createForRenderer(IllegalStateException("Audio startup exceeded 1500ms"),
                         "MarqueeVideo", index, format, C.FORMAT_HANDLED, false, PlaybackException.ERROR_CODE_TIMEOUT)
                 }
-                return false
+                Log.w("MarqueePlayer", "AUDIO_GATE opened without audio")
             }
             if (!decodeOnly) needsStartupAudio = false
             return super.processOutputBuffer(positionUs, elapsedRealtimeUs, codec, buffer, bufferIndex,

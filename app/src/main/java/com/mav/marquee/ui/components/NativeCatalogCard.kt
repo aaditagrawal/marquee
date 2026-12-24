@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.mav.marquee.data.Item
+import com.mav.marquee.data.ServerStatus
 import com.mav.marquee.image.ImageFit
 import com.mav.marquee.image.MarqueeImages
 import com.mav.marquee.image.drawFitted
@@ -54,6 +55,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
@@ -118,7 +120,7 @@ internal class NativeCardView(context: Context, private val changed: () -> Unit)
         item = next; wide = landscape; artHeight = height; artWidth = width.value * density.density
         rebuildClip()
         val ticket = ++generation
-        load?.cancel()
+        load?.cancel(); stopRetry()
         val url = if (data != null) data.url else if (landscape) landscapeUrl(next) else posterUrl(next)
         image = url?.let(MarqueeImages::cached)?.asImageBitmap()
         placeholder = null; fallback = null; badge = null
@@ -147,19 +149,54 @@ internal class NativeCardView(context: Context, private val changed: () -> Unit)
                         val bitmap = withContext(Dispatchers.Default) { MarqueeImages.blurHash(blur)?.asImageBitmap() }
                         if (generation == ticket) { placeholder = bitmap; publish() }
                     }
-                    val bitmap = try { MarqueeImages.load(url) }
-                        catch (e: CancellationException) { throw e }
-                        catch (_: Exception) { null }
+                    val seen = ServerStatus.recovered.value
+                    val bitmap = loadArtwork(url)
                     if (generation == ticket) {
                         placeholder = null
                         image = bitmap?.asImageBitmap()
                         if (bitmap == null) prepareFallback(next.name, true, ticket, width.value)
                         publish()
                     }
+                    if (generation == ticket && bitmap == null) { failedUrl = url; failedAt = seen; retryAfterRecovery() }
                 }
             }
         }
     }
+    private suspend fun loadArtwork(url: String) = try { MarqueeImages.load(url) }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { null }
+
+    /** Set only while this card shows the failed-artwork tile; [failedAt] is the recovery it last tried after. */
+    private var failedUrl: String? = null
+    private var failedAt = 0
+    private var retry: Job? = null
+    /** One attempt per server recovery, only while this card is attached to a visible window. */
+    private fun retryAfterRecovery() {
+        val url = failedUrl ?: return
+        if (retry?.isActive == true || !isAttachedToWindow || windowVisibility != VISIBLE) return
+        val ticket = generation
+        retry = scope.launch {
+            while (true) {
+                ServerStatus.recovered.first { it != failedAt }
+                val seen = ServerStatus.recovered.value
+                val bitmap = loadArtwork(url)
+                if (generation != ticket) return@launch
+                failedAt = seen
+                if (bitmap != null) {
+                    failedUrl = null; failed = false; fallback = null
+                    image = bitmap.asImageBitmap()
+                    publish()
+                    return@launch
+                }
+            }
+        }
+    }
+    private fun stopRetry() { retry?.cancel(); retry = null; failedUrl = null }
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (visibility == VISIBLE) retryAfterRecovery() else { retry?.cancel(); retry = null }
+    }
+    override fun onDetachedFromWindow() { retry?.cancel(); retry = null; super.onDetachedFromWindow() }
     private var failed = false
     val artworkFailed: Boolean get() = item != null && failed && fallback != null && image == null
     private suspend fun prepareFallback(name: String, failure: Boolean, ticket: Int, widthDp: Float) {
@@ -230,7 +267,7 @@ internal class NativeCardView(context: Context, private val changed: () -> Unit)
     fun clear() {
         if (item == null && !skeleton) return
         skeleton = false
-        generation++; load?.cancel(); item = null; image = null; placeholder = null
+        generation++; load?.cancel(); stopRetry(); item = null; image = null; placeholder = null
         caption = null; fallback = null; badge = null; prepared = null; invalidate()
     }
     fun release() { scope.cancel() }

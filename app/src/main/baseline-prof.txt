@@ -1,5 +1,5 @@
 # Hand-written Home startup and D-pad hot paths. Merged with Compose/Coil library profiles by AGP.
-# Full speed AOT is the install default on this single Android 11 TV; this profile also helps sideloads.
+# tools/install-apk.sh compiles everything (speed) by default; this profile covers installs that do not.
 Lcom/mav/marquee/MainActivity;
 Lcom/mav/marquee/MarqueeApplication;
 HSPLcom/mav/marquee/MainActivity;->**(**)**
@@ -9,6 +9,45 @@ HSPLcom/mav/marquee/ui/nav/**->**(**)**
 HSPLcom/mav/marquee/ui/components/**->**(**)**
 HSPLcom/mav/marquee/image/**->**(**)**
 HSPLcom/mav/marquee/data/**->**(**)**
+
+# Libraries Home needs before its first complete frame: snapshot JSON, coroutine dispatch and the first
+# requests. Unlike Compose and Coil, these ship as plain jars without a profile of their own. Source names
+# are right here: AGP expands the wildcards against the unshrunk classes and R8 renames the result.
+# Not listed: HTTP/2, WebSocket, TLS, HTTP cache and flow operators. Chosen by reading the code, not
+# from a trace; the effect on startup has not been measured.
+HSPLokhttp3/*;->**(**)**
+HSPLokhttp3/internal/*;->**(**)**
+HSPLokhttp3/internal/concurrent/*;->**(**)**
+HSPLokhttp3/internal/connection/*;->**(**)**
+HSPLokhttp3/internal/http/*;->**(**)**
+HSPLokhttp3/internal/http1/*;->**(**)**
+HSPLokio/AsyncTimeout*;->**(**)**
+HSPLokio/Buffer*;->**(**)**
+HSPLokio/ByteString*;->**(**)**
+HSPLokio/GzipSource;->**(**)**
+HSPLokio/InflaterSource;->**(**)**
+HSPLokio/InputStreamSource;->**(**)**
+HSPLokio/Okio*;->**(**)**
+HSPLokio/OutputStreamSink;->**(**)**
+HSPLokio/RealBuffered*;->**(**)**
+HSPLokio/Segment*;->**(**)**
+HSPLokio/SocketAsyncTimeout;->**(**)**
+HSPLokio/Timeout*;->**(**)**
+HSPLkotlinx/serialization/builtins/*;->**(**)**
+HSPLkotlinx/serialization/descriptors/*;->**(**)**
+HSPLkotlinx/serialization/encoding/*;->**(**)**
+HSPLkotlinx/serialization/internal/*;->**(**)**
+HSPLkotlinx/serialization/json/*;->**(**)**
+HSPLkotlinx/serialization/json/internal/*;->**(**)**
+HSPLkotlinx/coroutines/*;->**(**)**
+HSPLkotlinx/coroutines/android/*;->**(**)**
+HSPLkotlinx/coroutines/internal/*;->**(**)**
+HSPLkotlinx/coroutines/intrinsics/*;->**(**)**
+HSPLkotlinx/coroutines/scheduling/*;->**(**)**
+HSPLkotlinx/coroutines/channels/Buffered*;->**(**)**
+HSPLkotlinx/coroutines/channels/Channel*;->**(**)**
+HSPLkotlinx/coroutines/flow/StateFlow*;->**(**)**
+HSPLkotlinx/coroutines/flow/internal/AbstractSharedFlow*;->**(**)**
 
 # Later journeys are hot/post-startup, not startup. Native codec code is outside ART.
 HPLcom/mav/marquee/ui/library/**->**(**)**

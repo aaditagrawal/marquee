@@ -49,7 +49,8 @@ with or endorsed by the Jellyfin project.
 2. Verify it: `sha256sum -c marquee-X.Y.Z.apk.sha256`, and optionally
    `gh attestation verify marquee-X.Y.Z.apk --repo aaditagrawal/marquee`.
 3. Install it: `adb -s <device> install -r marquee-X.Y.Z.apk`, or use
-   `tools/install-apk.sh --serial <device> --apk marquee-X.Y.Z.apk`.
+   `tools/install-apk.sh --serial <device> --apk marquee-X.Y.Z.apk`, which also
+   compiles the app on the TV for faster starts (`--no-compile` skips that).
 
 Signing certificate SHA-256: `REPLACE_WITH_DIGEST` (`apksigner verify --print-certs`).
 

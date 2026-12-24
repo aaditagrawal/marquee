@@ -2,6 +2,8 @@ package com.mav.marquee.ui.home
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Process
 import android.os.SystemClock
 import android.util.Log
@@ -11,13 +13,17 @@ import com.mav.marquee.ui.components.NavWorkTrace
 import com.mav.marquee.ui.components.NavigationScroll
 import android.view.KeyEvent
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.referentialEqualityPolicy
 import com.mav.marquee.data.HomeRepository
+import com.mav.marquee.data.HomeRow
 import com.mav.marquee.data.HomeSnapshot
 import com.mav.marquee.data.ImageUrls
 import com.mav.marquee.data.Item
 import com.mav.marquee.data.JellyfinRepository
+import com.mav.marquee.data.ServerStatus
 import com.mav.marquee.data.Session
 import com.mav.marquee.data.UserDto
+import com.mav.marquee.data.isConnectivityFailure
 import com.mav.marquee.image.MarqueeImages
 import com.mav.marquee.image.HeroArt
 import com.mav.marquee.ui.components.CardPx
@@ -33,7 +39,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.collectLatest
@@ -47,13 +57,15 @@ import kotlinx.coroutines.coroutineScope
 /**
  * Process-lifetime Home state: survives navigation (Home is disposed while Detail is shown), so scroll
  * positions and the focused card come back exactly. Stale-while-revalidate: [preload] shows the disk
- * snapshot first, then [refresh] replaces it with fresh data loaded in parallel.
+ * snapshot first, then [refresh] replaces it with fresh data loaded in parallel. Fresh data never moves
+ * the focused card, and data that did not change leaves [snapshot] alone.
  */
 @OptIn(ExperimentalFoundationApi::class)
 object HomeController {
     private val main = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    val snapshot = mutableStateOf<HomeSnapshot?>(null)
+    // Unchanged content keeps its instance (HomeRepository.reuse), so identity is the whole comparison.
+    val snapshot = mutableStateOf<HomeSnapshot?>(null, referentialEqualityPolicy())
     val hero = mutableStateOf<Item?>(null)
     val billboard = mutableStateOf<Item?>(null)
     val heroArtwork = mutableStateOf<Item?>(null)
@@ -202,10 +214,24 @@ object HomeController {
     var restoreHero = true
     var restoreControl = "play"
     var initialFocusPending = true
+    /** The error panel's button. It disappears on success, and focus then goes to Play. */
+    const val RETRY = "retry"
     fun onControlFocus(key: String) { restore = null; restoreHero = true; restoreControl = key; collapsed.value = false }
 
     private var refreshJob: Job? = null
     private var lastFetch = 0L
+    /** The last refresh missed something because the server could not be reached. */
+    private var refreshFailed = false
+    /** Consecutive retries for the optional shelves alone. Bounded, so one slow endpoint can't keep Home reloading. */
+    private var tailRetries = 0
+    /** Playback ended since the last refresh, so Continue Watching is out of date whatever its age. */
+    private var watchedSince = false
+    private var resumed = false
+    private var playing = false
+    private var afterPlaybackJob: Job? = null
+    private val recovery = RecoveryLoop { Session.isLoggedIn && (refreshFailed || ServerStatus.isDown) }
+    /** One pending request to prepare text around the focused card; extra ones collapse. */
+    private val contextWarm = Channel<Unit>(Channel.CONFLATED)
     private var preloaded = false
     private var preloadJob: Job? = null
     private var account = ""
@@ -226,6 +252,20 @@ object HomeController {
     }
 
     init {
+        // Posted, so a key press only leaves a request behind.
+        main.launch(Dispatchers.Main) {
+            contextWarm.receiveAsFlow().collectLatest {
+                val rows = snapshot.value?.rows ?: return@collectLatest
+                ContextTextLayouts.warm(contextWarmOrder(rows, column.firstVisibleItemIndex) { rowStates[it]?.firstVisibleItemIndex ?: 0 })
+            }
+        }
+        // Artwork that failed while the server was away. Cards and logos on screen retry themselves.
+        main.launch {
+            ServerStatus.recovered.drop(1).collect {
+                snapshot.value?.let(::prefetch)
+                focusFlow.value?.takeIf { collapsed.value && contextArtItemId.value != it.id }?.let(::requestContextArt)
+            }
+        }
         @OptIn(FlowPreview::class)
         main.launch { focusFlow.filterNotNull().debounce(200).collect { heroArtwork.value = it } }
         @OptIn(FlowPreview::class)
@@ -249,6 +289,7 @@ object HomeController {
         hero.value = item
         if (!collapsed.value) billboard.value = item
         focusFlow.value = item
+        contextWarm.trySend(Unit)
         requestContextArt(item)
     }
 
@@ -295,7 +336,7 @@ object HomeController {
                 HomePerf.stage("disk-art-ready")
                 if (expectedAccount == account) {
                     HomePerf.fromCache = true; set(cached)
-                    val full = withContext(Dispatchers.IO) { HomeRepository.cachedFull(ctx) }
+                    val full = withContext(Dispatchers.IO) { HomeRepository.cachedFull(ctx, shown = cached) }
                     if (expectedAccount == account && full != null) set(full)
                 }
             }
@@ -304,25 +345,90 @@ object HomeController {
         }
     }
 
-    fun refresh(ctx: Context, minAgeMs: Long = 0) {
-        if (!Session.isLoggedIn || refreshJob?.isActive == true || preloadJob?.isActive == true) return
-        if (SystemClock.elapsedRealtime() - lastFetch < minAgeMs) return
+    /**
+     * Revalidates Home. A refresh already running is left alone unless [replace] is set, which drops it and
+     * starts over. Returns the running refresh, or null when none was needed.
+     */
+    fun refresh(ctx: Context, minAgeMs: Long = 0, replace: Boolean = false): Job? {
+        if (!Session.isLoggedIn || preloadJob?.isActive == true) return null
+        refreshJob?.takeIf { it.isActive }?.let { running -> if (replace) running.cancel() else return running }
+        if (!watchedSince && SystemClock.elapsedRealtime() - lastFetch < minAgeMs) return null
         val app = ctx.applicationContext
-        refreshJob = main.launch {
+        return main.launch {
             if (user.value == null) launch {
                 try { user.value = JellyfinRepository.currentUser() }
                 catch (e: CancellationException) { throw e }
                 catch (_: Exception) { }
             }
-            runCatching { HomeRepository.fetch(app) }
-                .onSuccess { lastFetch = SystemClock.elapsedRealtime(); error.value = null; set(it) }
-                .onFailure {
-                    if (it is CancellationException) throw it
-                    error.value = if (snapshot.value == null) "Can't reach your server. Check its connection and try again."
-                        else "Server unavailable · Showing your saved library"
-                    Log.w("Marquee", "home refresh failed: ${it.javaClass.simpleName}")
+            try {
+                val result = HomeRepository.fetch(app) {
+                    // A message about saved shelves stays until the whole refresh has succeeded.
+                    withContext(Dispatchers.Main.immediate) { if (snapshot.value == null) error.value = null; set(it) }
                 }
+                val retryTail = result.tailFailure?.isConnectivityFailure() == true && tailRetries < 2
+                tailRetries = if (retryTail) tailRetries + 1 else if (result.tailFailure == null) 0 else tailRetries
+                refreshFailed = result.failure?.isConnectivityFailure() == true || retryTail
+                if (result.failure == null) { lastFetch = SystemClock.elapsedRealtime(); watchedSince = false }
+                else Log.w("Marquee", "home refresh incomplete: ${result.failure.javaClass.simpleName}")
+                error.value = if (result.failure == null) null else "Couldn't refresh everything · Showing your saved library"
+                set(result.snapshot)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                refreshFailed = e.isConnectivityFailure()
+                error.value = if (snapshot.value == null) "Can't reach your server. Check its connection and try again."
+                    else "Server unavailable · Showing your saved library"
+                Log.w("Marquee", "home refresh failed: ${e.javaClass.simpleName}")
+            }
+        }.also { refreshJob = it }
+    }
+
+    /** The user asked. A refresh that hangs must not swallow the request. */
+    fun retry(ctx: Context) { refresh(ctx, replace = true) }
+
+    /** Home is on screen again after another screen, where a title may have been marked watched. */
+    fun onHomeShown(ctx: Context) { if (lastFetch > 0) refresh(ctx, minAgeMs = 15_000) }
+
+    fun onResume(ctx: Context) {
+        resumed = true
+        // Coming back from the player, its last progress report is still to come: see [playbackStopped].
+        if (!playing) refresh(ctx, minAgeMs = 15_000)
+    }
+    fun onPause() { resumed = false }
+
+    fun playbackStarted() { playing = true; afterPlaybackJob?.cancel() }
+
+    /** The player has just sent its final progress. Ask once it should be stored, and once more for a slow server. */
+    fun playbackStopped(ctx: Context) {
+        playing = false
+        watchedSince = true
+        afterPlaybackJob?.cancel()
+        if (!resumed) return // The next onResume refreshes.
+        afterPlaybackJob = main.launch {
+            delay(700)
+            refresh(ctx, replace = true)?.join()
+            delay(2_500)
+            if (resumed) refresh(ctx)?.join()
         }
+    }
+
+    /** Runs while the activity is resumed, whichever screen it shows. Never returns; cancel it to stop. */
+    suspend fun keepConnected(ctx: Context) {
+        val manager = ctx.applicationContext.getSystemService(ConnectivityManager::class.java)
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) { recovery.networkAvailable() }
+        }
+        val registered = manager != null && runCatching { manager.registerDefaultNetworkCallback(callback) }.isSuccess
+        try { recovery.keepTrying { recover(ctx) } }
+        finally { if (registered) runCatching { manager?.unregisterNetworkCallback(callback) } }
+    }
+
+    private suspend fun recover(ctx: Context) {
+        if (ServerStatus.isDown) {
+            // One small request; its answer is what tells every waiting screen that the server is back.
+            try { JellyfinRepository.publicInfo() } catch (e: CancellationException) { throw e } catch (_: Exception) { }
+            if (ServerStatus.isDown) return
+        }
+        if (refreshFailed) refresh(ctx)?.join()
     }
 
     fun reset() {
@@ -332,20 +438,77 @@ object HomeController {
         snapshot.value = null; billboard.value = null; hero.value = null; heroArtwork.value = null; context.value = null; user.value = null; focusFlow.value = null
         physicalFocusRow = 0; revealRows = null; revealCards.clear()
         focusTargets.clear(); rowStates.clear(); cardScrolls.clear(); restore = null; restoreHero = true; restoreControl = "play"; initialFocusPending = true; collapsed.value = false; preloaded = false; lastFetch = 0
+        refreshFailed = false; tailRetries = 0; watchedSince = false; afterPlaybackJob?.cancel(); afterPlaybackJob = null
         refreshJob?.cancel(); refreshJob = null
         preloadJob?.cancel(); preloadJob = null; prefetchJob?.cancel(); prefetchJob = null
         column.requestScrollToItem(0)
     }
 
-    private fun set(s: HomeSnapshot) {
+    internal fun set(s: HomeSnapshot) {
         if (s.userId != Session.userId) return
-        snapshot.value = s
-        val cur = if (restore != null) focusFlow.value ?: hero.value else hero.value
-        hero.value = cur?.let { h -> s.rows.firstNotNullOfOrNull { r -> r.items.firstOrNull { it.id == h.id } } ?: h }
-            ?: s.rows.firstOrNull()?.items?.firstOrNull()
-        if (!collapsed.value) billboard.value = hero.value
-        if (heroArtwork.value == null) heroArtwork.value = hero.value
-        prefetch(s)
+        val old = snapshot.value
+        val next = if (old == null) s else keepFocusedRowFirst(s)
+        if (old != null && old.serverUrl == next.serverUrl && old.views == next.views &&
+            HomeRepository.sameInstances(old.rows, next.rows)) return
+        val replacement = if (old == null) null else followFocus(old.rows, next.rows)
+        snapshot.value = next
+        fun find(rows: List<HomeRow>, id: String) = rows.firstNotNullOfOrNull { r -> r.items.firstOrNull { it.id == id } }
+        if (replacement != null) onFocus(replacement)
+        else {
+            val cur = if (restore != null) focusFlow.value ?: hero.value else hero.value
+            val fresh = cur?.let { find(next.rows, it.id) }
+            // A title that left Home (finished, removed) must not stay on the billboard with its old progress.
+            val gone = cur != null && fresh == null && old != null && find(old.rows, cur.id) != null
+            val following = context.value != null && context.value?.id == cur?.id
+            hero.value = fresh ?: cur.takeUnless { gone } ?: next.rows.firstOrNull()?.items?.firstOrNull()
+            if (following && fresh != null) context.value = fresh
+            if (!collapsed.value) billboard.value = hero.value
+            if (heroArtwork.value == null || gone) heroArtwork.value = hero.value
+        }
+        prefetch(next)
+    }
+
+    /**
+     * With focus in the first row the billboard is above it, so a shelf arriving on top would push the row
+     * away. It waits below until a refresh finds focus elsewhere.
+     */
+    private fun keepFocusedRowFirst(s: HomeSnapshot): HomeSnapshot {
+        val key = restore?.first?.takeIf { !restoreHero && !collapsed.value } ?: return s
+        val at = s.rows.indexOfFirst { it.key == key }
+        return if (at <= 0) s else s.copy(rows = listOf(s.rows[at]) + s.rows.filterIndexed { index, _ -> index != at })
+    }
+
+    /**
+     * Points every scroll anchor at the card it showed before, wherever that card is in [rows]. Called with the
+     * snapshot swap, so both reach the screen in one frame. Returns the card that takes over focus when the
+     * focused one is gone, null when focus stays.
+     */
+    private fun followFocus(old: List<HomeRow>, rows: List<HomeRow>): Item? {
+        val focus = restore?.takeIf { !restoreHero }
+        for (row in rows) {
+            val state = rowStates[row.key] ?: continue
+            val before = old.firstOrNull { it.key == row.key } ?: continue
+            if (before === row) continue
+            val at = state.firstVisibleItemIndex
+            // A row resting at its start stays there, so new titles show up in front.
+            val id = if (focus?.first == row.key) focus.second else if (at > 0) before.items.getOrNull(at)?.id else null
+            val found = if (id == null) 0 else row.items.indexOfFirst { it.id == id }
+            val target = if (found >= 0) found else at.coerceIn(0, maxOf(0, row.items.lastIndex))
+            if (target != at) state.requestScrollToItem(target)
+        }
+        val at = column.firstVisibleItemIndex
+        val key = focus?.first ?: if (at > 0) old.getOrNull(at)?.key else null
+        val found = if (key == null) 0 else rows.indexOfFirst { it.key == key }
+        val rowIndex = if (found >= 0) found else at.coerceIn(0, maxOf(0, rows.lastIndex))
+        if (rowIndex != at) column.requestScrollToItem(rowIndex)
+        if (focus == null) return null
+        val row = rows.getOrNull(rowIndex)?.takeIf { it.items.isNotEmpty() }
+        if (row == null) { restore = null; restoreHero = true; restoreControl = "play"; collapsed.value = false; return null }
+        if (row.key == focus.first && row.items.any { it.id == focus.second }) return null
+        val item = row.items[rowState(row.key).firstVisibleItemIndex.coerceIn(0, row.items.lastIndex)]
+        restore = row.key to item.id
+        collapsed.value = rowIndex > 0
+        return item
     }
 
     private fun prefetch(s: HomeSnapshot) {
@@ -363,7 +526,7 @@ object HomeController {
         // Give the first screen priority over below-fold traffic and background GPU uploads.
         prefetchJob?.cancel()
         prefetchJob = main.launch {
-            launch { ContextTextLayouts.warm(s.rows.flatMap { it.items }.distinctBy { it.id }) }
+            contextWarm.trySend(Unit)
             launch { HeroTextLayouts.warm(s.rows.firstOrNull()?.items.orEmpty()) }
             delay(700)
             s.rows.take(3).forEach { r -> MarqueeImages.prefetch(r.items.take(8).map { if (r.wide) landscapeUrl(it) else posterUrl(it) }) }
@@ -390,6 +553,10 @@ object HomePerf {
     private val cardsDrawn = HashSet<String>()
     private var cardsNeeded: Set<String>? = null
     private var done = false
+        set(value) { field = value; ready.value = value }
+    private val ready = MutableStateFlow(false)
+    /** True once the current launch has drawn its first screen. */
+    val isReady: StateFlow<Boolean> get() = ready
     private var startedAt = Process.getStartElapsedRealtime()
     private var launch = "cold"
     var onReady: (() -> Unit)? = null

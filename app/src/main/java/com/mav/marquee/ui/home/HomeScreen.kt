@@ -35,6 +35,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,6 +45,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
@@ -61,6 +63,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.text.SpanStyle
@@ -69,7 +72,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntOffset
-import kotlinx.collections.immutable.toImmutableList
 import com.mav.marquee.data.ImageUrls
 import com.mav.marquee.data.Item
 import com.mav.marquee.data.Session
@@ -78,6 +80,7 @@ import com.mav.marquee.image.HeroArt
 import com.mav.marquee.image.MarqueeImages
 import com.mav.marquee.image.RemoteImage
 import com.mav.marquee.image.drawFitted
+import com.mav.marquee.image.retryOnRecovery
 import com.mav.marquee.ui.components.NativeCatalogCard
 import com.mav.marquee.ui.components.CardPx
 import com.mav.marquee.ui.components.CardCaptionGap
@@ -105,6 +108,10 @@ import com.mav.marquee.ui.nav.Route
 import com.mav.marquee.ui.theme.MarqueeColors
 import com.mav.marquee.ui.theme.MarqueeDims
 import com.mav.marquee.ui.theme.MarqueeType
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 // Vertical layout of the 960x540 dp canvas (see design/DESIGN.md "Hero / Home header").
@@ -132,12 +139,14 @@ fun HomeScreen() {
     val density = LocalDensity.current
     val firstFocus = remember { FocusRequester() }
     val navFocus = remember { FocusRequester() }
+    val playFocus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) {
         HomePerf.stage("home-composed")
         keyboard?.hide()
         (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(view.windowToken, 0)
         HomeController.ensureUser(ctx)
+        HomeController.onHomeShown(ctx)
         if (HomeController.initialFocusPending) {
             HomeController.initialFocusPending = false
             runCatching { navFocus.requestFocus() }
@@ -159,7 +168,7 @@ fun HomeScreen() {
             // Attached targets focus now; an offscreen target's placement effect handles the
             // next frame. Focus never awaits the scroll coroutine or billboard transition.
             if (!HomeController.focusRestored()) runCatching { firstFocus.requestFocus() }
-        } else if (focus != null || HomeController.restoreControl == "play" || HomeController.restoreControl == "info") {
+        } else if (focus != null || HomeController.restoreControl in setOf("play", "info", HomeController.RETRY)) {
             runCatching { navFocus.requestFocus() }
         }
         // At the top nav Back is consumed without showing the system exit prompt.
@@ -187,7 +196,7 @@ fun HomeScreen() {
             alpha = if (HomeController.collapsed.value) 0f else 1f
         }.focusProperties { canFocus = !HomeController.collapsed.value }) {
             HeroBackdrop()
-            HeroInfo(Modifier.padding(start = MarqueeDims.SafeH, top = HeroTop).width(520.dp))
+            HeroInfo(Modifier.padding(start = MarqueeDims.SafeH, top = HeroTop).width(520.dp), playFocus)
         }
         HomeRows(Modifier.fillMaxSize().clipToBounds().graphicsLayer {
             translationY = if (HomeController.collapsed.value) 0f else with(density) { (RowsTop - ScrolledRowsTop).toPx() }
@@ -197,12 +206,18 @@ fun HomeScreen() {
         TopNav(Modifier.fillMaxWidth().padding(top = NavTop).drawWithContent {
             if (!HomeController.collapsed.value) drawContent()
         }.focusProperties { canFocus = !HomeController.collapsed.value }, navFocus)
-        HomeController.error.value?.takeIf { HomeController.snapshot.value != null }?.let { error ->
+        val savedError = HomeController.error.value?.takeIf { HomeController.snapshot.value != null }
+        // Recovery can remove the panel while its button has focus.
+        LaunchedEffect(savedError == null) {
+            if (savedError == null && HomeController.snapshot.value != null && HomeController.restoreHero && HomeController.restoreControl == HomeController.RETRY &&
+                !runCatching { playFocus.requestFocus() }.getOrDefault(false)) runCatching { navFocus.requestFocus() }
+        }
+        savedError?.let { error ->
             Column(Modifier.align(Alignment.TopEnd).padding(top = 80.dp, end = MarqueeDims.SafeH)
                 .width(264.dp).background(MarqueeColors.SurfaceRaised, MarqueeDims.ShapePanel).padding(16.dp)) {
                 BasicText(error, style = MarqueeType.Body.copy(color = MarqueeColors.TextSecondary))
                 Spacer(Modifier.height(8.dp))
-                PillButton("Retry", onClick = { HomeController.refresh(ctx) })
+                PillButton("Retry", onFocused = { HomeController.onControlFocus(HomeController.RETRY) }, onClick = { HomeController.retry(ctx) })
             }
         }
     }
@@ -220,13 +235,13 @@ private class Layers(initial: ImageBitmap?) {
 private fun HeroBackdrop() {
     NavWorkTrace.composition("HeroBackdrop")
     val item = HomeController.heroArtwork.value
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val url = item?.let { ImageUrls.backdrop(it, CardPx.BackdropW, CardPx.BackdropH) }
     val layers = remember(url) { Layers(url?.let { HeroArt.cached(it)?.asImageBitmap() }) }
     LaunchedEffect(url) {
         if (HomeController.collapsed.value || item?.id != HomeController.hero.value?.id) return@LaunchedEffect
         if (url == null) { if (item != null) HomePerf.heroDrawn(); return@LaunchedEffect }
-        val bmp = HeroArt.cached(url) ?: runCatching { HeroArt.load(url) }.getOrNull() ?: return@LaunchedEffect
-        layers.cur.value = bmp.asImageBitmap()
+        layers.cur.value = retryOnRecovery(lifecycle) { HeroArt.cached(url) ?: HeroArt.load(url) }.asImageBitmap()
     }
     Spacer(Modifier.fillMaxSize().graphicsLayer().drawWithCache {
         val bg = MarqueeColors.Background
@@ -244,7 +259,7 @@ private fun HeroBackdrop() {
 // ------------------------------------------------------------------------------------------- hero text
 
 @Composable
-private fun HeroInfo(modifier: Modifier) {
+private fun HeroInfo(modifier: Modifier, playFocus: FocusRequester) {
     NavWorkTrace.composition("HeroInfo")
     val item = if (HomeController.collapsed.value) HomeController.billboard.value ?: HomeController.snapshot.value?.rows?.firstOrNull()?.items?.firstOrNull() else HomeController.hero.value
     if (item == null) {
@@ -265,7 +280,7 @@ private fun HeroInfo(modifier: Modifier) {
     val ctx = LocalContext.current
     val nav = LocalNavigator.current
     val scope = rememberCoroutineScope()
-    val playFocus = remember { FocusRequester() }
+    val playFocused = remember { mutableStateOf(false) }
     val infoFocus = remember { FocusRequester() }
     val playing = remember { mutableStateOf(false) }
     Column(modifier.traceDraw("Marquee:Hero:draw").testTag("home-billboard")) {
@@ -278,7 +293,8 @@ private fun HeroInfo(modifier: Modifier) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             val resume = item.resumeMs > 0
             val label = if (resume) "Continue" + (item.runtimeMs - item.resumeMs).takeIf { it > 60_000 }?.let { " · ${formatRuntime(it)} left" }.orEmpty() else "Play"
-            PillButton(label, primary = true, glyph = Glyph.Play, modifier = Modifier.focusRequester(playFocus),
+            PillButton(label, primary = true, glyph = Glyph.Play,
+                modifier = Modifier.focusRequester(playFocus).onFocusChanged { playFocused.value = it.hasFocus },
                 busy = playing.value,
                 onFocused = { HomeController.onControlFocus("play") },
                 onClick = {
@@ -298,8 +314,13 @@ private fun HeroInfo(modifier: Modifier) {
     }
     LaunchedEffect(Unit) {
         if (HomeController.restoreHero && HomeController.restore == null) runCatching {
-            when (HomeController.restoreControl) { "play" -> playFocus.requestFocus(); "info" -> infoFocus.requestFocus() }
+            when (HomeController.restoreControl) { "play", HomeController.RETRY -> playFocus.requestFocus(); "info" -> infoFocus.requestFocus() }
         }
+    }
+    // Focus resting on Play is a good hint. Same title and position as the click above, once per rest.
+    LaunchedEffect(item.id, item.resumeMs) {
+        combine(snapshotFlow { playFocused.value }, HomePerf.isReady) { focused, ready -> focused && ready }.distinctUntilChanged()
+            .collectLatest { settled -> if (settled) { delay(HomePrewarm.SETTLE_MS); HomePrewarm.prewarm(ctx, item) } }
     }
 }
 
@@ -348,7 +369,8 @@ private fun HomeRows(modifier: Modifier, firstFocus: FocusRequester) {
                 val focus = remember { FocusRequester() }
                 BasicText(err, Modifier.padding(start = MarqueeDims.SafeH), style = MarqueeType.Body.copy(color = MarqueeColors.Red))
                 PillButton("Try again", modifier = Modifier.padding(start = MarqueeDims.SafeH).focusRequester(focus),
-                    onClick = { HomeController.error.value = null; HomeController.refresh(ctx) })
+                    onFocused = { HomeController.onControlFocus(HomeController.RETRY) },
+                    onClick = { HomeController.error.value = null; HomeController.retry(ctx) })
                 LaunchedEffect(Unit) { focus.requestFocus() }
             } else SkeletonRow(wide = true)
         }
@@ -361,12 +383,13 @@ private fun HomeRows(modifier: Modifier, firstFocus: FocusRequester) {
             BasicText("Your library is ready for its first title", style = MarqueeType.Title.copy(color = MarqueeColors.TextPrimary))
             BasicText("Add movies or shows in Jellyfin, then refresh Home.", style = MarqueeType.Body.copy(color = MarqueeColors.TextSecondary))
             val ctx = LocalContext.current
-            PillButton("Refresh", modifier = Modifier.focusRequester(focus), onClick = { HomeController.refresh(ctx) })
+            PillButton("Refresh", modifier = Modifier.focusRequester(focus), onClick = { HomeController.retry(ctx) })
             LaunchedEffect(Unit) { focus.requestFocus() }
         }
         return
     }
-    val rows = remember(snap) { snap.rows.map(::HomeRowUi).toImmutableList() }
+    val frozen = remember { HomeRowUiCache() }
+    val rows = remember(snap) { frozen.update(snap.rows) }
     val density = LocalDensity.current
     val heights = remember(rows, density) {
         rows.map { with(density) {

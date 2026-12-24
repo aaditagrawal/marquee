@@ -20,6 +20,10 @@ import com.mav.marquee.ui.nav.LocalNavigator
 import com.mav.marquee.ui.nav.MarqueeNavHost
 import com.mav.marquee.ui.nav.Navigator
 import com.mav.marquee.ui.nav.Route
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val drawListener = ViewTreeObserver.OnDrawListener { HomePerf.windowDrawn() }
@@ -44,6 +48,8 @@ class MainActivity : ComponentActivity() {
                 Box(Modifier.fillMaxSize()) { MarqueeNavHost(nav) }
             }
         }
+        // Here rather than in Home, because a detail or library page also needs the server back.
+        lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.RESUMED) { HomeController.keepConnected(this@MainActivity) } }
         // Every screen paints its own opaque background; skip the window's extra full-screen fill.
         window.setBackgroundDrawable(null)
     }
@@ -90,8 +96,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        // Back from the player (or the app was backgrounded): revalidate Continue Watching / Next Up.
-        HomeController.refresh(this, minAgeMs = 15_000)
+        // The app was backgrounded: revalidate Home. After playback MarqueeApplication starts the refresh.
+        HomeController.onResume(this)
+    }
+
+    override fun onPause() {
+        HomeController.onPause()
+        super.onPause()
     }
 
     override fun onRestart() {

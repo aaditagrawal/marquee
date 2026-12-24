@@ -26,17 +26,28 @@ import java.nio.ByteBuffer
  * Composite the scrim once per backdrop on a worker. Home then draws one opaque texture, instead of
  * repeatedly blending three full-screen gradients on Mali-G31. Three 1280x720 RGB_565 textures fit
  * within 5.3 MiB; the incoming/outgoing pair is bounded even during rapid focus changes.
+ *
+ * On disk: the [FULL_FILES] most recently used full-size heroes, the [CONTEXT_FILES] most recently used
+ * context backdrops, and the hero of the next cold start, which newer artwork never deletes.
  */
 object HeroArt {
     private const val LIMIT = 6 * 1024 * 1024
+    private const val FULL_FILES = 8
+    private const val CONTEXT_FILES = 16
+    private const val CONTEXT_SUFFIX = ".ctx.jpg"
+    private const val STALE_TMP_MS = 60 * 60 * 1000L
+    /** Holds the startup hero's file name (a hash, never a URL), so the pin outlives the process. */
+    private const val PIN_FILE = "startup"
     private val cache = object : LruCache<String, Bitmap>(LIMIT) {
         override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
     }
     private val bakeLock = Mutex()
     private lateinit var disk: File
-    fun init(ctx: Context) { disk = File(ctx.cacheDir, "hero-art-v3").apply { mkdirs() } }
-    private fun file(url: String): File = File(disk,
-        imageKey(url) + ".jpg")
+    private val pinLock = Mutex()
+    @Volatile private var startupUrl: String? = null
+    fun init(ctx: Context) { startupUrl = null; disk = File(ctx.cacheDir, "hero-art-v3").apply { mkdirs() } }
+    private fun file(key: String, context: Boolean = false): File =
+        File(disk, imageKey(key) + if (context) CONTEXT_SUFFIX else ".jpg")
     private fun cacheKey(key: String, hardware: Boolean) = if (hardware) "$key#hardware" else key
     fun cached(url: String, context: Boolean = false): Bitmap? = cache.get(cacheKey(if (context) "$url#context-v1" else url, MarqueeImages.hardwareBitmaps))
 
@@ -46,9 +57,12 @@ object HeroArt {
         val memoryKey = cacheKey(key, hardware)
         cache.get(memoryKey)?.let { return@withContext it }
         val saved = withContext(Dispatchers.IO) {
-            runCatching { if (hardware && android.os.Build.VERSION.SDK_INT >= 28) ImageDecoder.decodeBitmap(ImageDecoder.createSource(file(key))) { decoder, _, _ ->
+            val f = file(key, context)
+            runCatching { if (hardware && android.os.Build.VERSION.SDK_INT >= 28) ImageDecoder.decodeBitmap(ImageDecoder.createSource(f)) { decoder, _, _ ->
                 decoder.allocator = ImageDecoder.ALLOCATOR_HARDWARE
-            } else BitmapFactory.decodeFile(file(key).path, BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 }) }.getOrNull()
+            } else BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 }) }.getOrNull()
+                // Age counts from the last use, not from the bake.
+                ?.also { f.setLastModified(System.currentTimeMillis()) }
         }
         if (saved != null) { if (!hardware) saved.prepareToDraw(); cache.put(memoryKey, saved); return@withContext saved }
         // Scrim baking uses a software Canvas; only the finished display texture may be hardware.
@@ -91,19 +105,50 @@ object HeroArt {
         cache.put(memoryKey, displayed)
         MarqueeImages.scope.launch(Dispatchers.IO) {
             runCatching {
-                val target = file(key)
+                val target = file(key, context)
                 val tmp = File.createTempFile("hero", ".tmp", disk)
                 try { tmp.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 92, it) }; tmp.renameTo(target) }
                 finally { tmp.delete() }
-                disk.listFiles()?.filter { it.extension == "jpg" }?.sortedByDescending { it.lastModified() }?.drop(8)?.forEach { it.delete() }
+                trimDisk()
             }
         }
         displayed
         }
     }
 
-    fun prefetch(url: String?) { if (url != null) MarqueeImages.scope.launch { runCatching { load(url) } } }
-    fun clear() { cache.evictAll(); if (::disk.isInitialized) disk.listFiles()?.forEach { it.delete() } }
+    private fun trimDisk() {
+        val files = disk.listFiles() ?: return
+        val now = System.currentTimeMillis()
+        // Left behind when the process is killed during a write.
+        files.filter { it.extension == "tmp" && now - it.lastModified() > STALE_TMP_MS }.forEach { it.delete() }
+        val pinned = startupUrl?.let { file(it).name } ?: runCatching { File(disk, PIN_FILE).readText() }.getOrNull()
+        val (contextArt, heroes) = files.filter { it.extension == "jpg" }.partition { it.name.endsWith(CONTEXT_SUFFIX) }
+        dropOldest(contextArt, CONTEXT_FILES)
+        dropOldest(heroes.filter { it.name != pinned }, FULL_FILES)
+    }
+    private fun dropOldest(files: List<File>, keep: Int) {
+        // Read each age once: another load may refresh a file while this list is being sorted.
+        files.map { it to it.lastModified() }.sortedByDescending { it.second }.drop(keep).forEach { it.first.delete() }
+    }
+
+    private suspend fun writePin() = withContext(Dispatchers.IO) {
+        pinLock.withLock {
+            val name = startupUrl?.let { file(it).name }
+            if (name != null) runCatching {
+                val pin = File(disk, PIN_FILE)
+                if (!pin.exists() || pin.readText() != name) pin.writeText(name)
+            }
+        }
+        Unit
+    }
+
+    /** Bake Home's first hero and pin it: it is what the next cold start draws first. */
+    fun prefetch(url: String?) {
+        if (url == null) return
+        startupUrl = url
+        MarqueeImages.scope.launch { writePin(); runCatching { load(url) } }
+    }
+    fun clear() { startupUrl = null; cache.evictAll(); if (::disk.isInitialized) disk.listFiles()?.forEach { it.delete() } }
     fun trim(level: Int) {
         if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) cache.trimToSize(LIMIT / 3)
     }

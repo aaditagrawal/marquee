@@ -12,11 +12,28 @@ This page covers the APIs in `com.mav.marquee.data`, `.image`, `.ui.nav` and
 | `userId`, `userName` | The signed-in user. |
 | `deviceId` | A stable random per-install ID, sent in the `Authorization` header. |
 | `isLoggedIn` | True when the server URL, token and user are all set. |
+| `serverId` | The server's public Id, or empty while unknown. Stored at sign-in; older sessions learn it from the `ServerId` in Home's `/Users/Me` answer. |
 | `httpClient` | The shared OkHttp client (keep-alive pool). It adds the MediaBrowser `Authorization` header to every request whose URL starts with `serverUrl` and has no header yet. |
 | `authorizationHeader()` | `MediaBrowser Client="Marquee", Device=…, DeviceId=…, Version=…, Token=…` |
-| `init(context)`, `setServer(url)`, `login(url, token, userId, name)`, `logout()` | Persistence is described in [../../PRIVACY.md](../../PRIVACY.md). |
+| `init(context)`, `setServer(url, id?)`, `login(url, token, userId, name, id?)`, `logout()` | `setServer` drops the token when the address changes. Persistence is described in [../../PRIVACY.md](../../PRIVACY.md). |
 
 `Session.init` runs in `MarqueeApplication.onCreate`, before any Activity starts.
+
+### Changing the address (`data.ServerMove`, `data.ServerSignIn`)
+
+`ServerMove.move(address)` backs Settings → *Change server address*. It resolves
+the address like the sign-in screen, compares public server Ids, and returns:
+
+- `Moved`: same Id, and the new address accepted the token. The session now uses
+  the new address. The caller drops cached screens and opens Home.
+- `SignIn(base, info, reason)`: another server, no known Id, or a rejected token.
+  The user signs in through `ServerSignIn`.
+- `Unchanged`: the address is already in use.
+
+Only `Moved` changes the session. The token is sent only after the Ids match.
+Redirects are not followed, and leaving `https://` requires typing `http://`.
+`ServerSignIn(base, id)` makes the sign-in calls against an address that need not
+be the session's, always without the current token.
 
 ## JellyfinRepository (`data.JellyfinRepository`, object)
 
@@ -46,17 +63,26 @@ results carry BlurHashes in `Item.imageBlurHashes`.
 
 ### Home and catalogue
 
-- `HomeRepository`: `cached(ctx)` returns the disk snapshot; `fetch(ctx)` loads
-  Continue Watching, Next Up and Latest per library in parallel, and persists
-  the result. A lean first-screen snapshot is stored separately, so startup can
-  draw without parsing everything.
+- `HomeRepository`: `cached(ctx)` returns the disk snapshot; `fetch(ctx, publish)`
+  refreshes every shelf in parallel and persists the result. `publish` receives
+  Continue Watching and Next Up before the catalogue is ready. A shelf whose
+  request failed keeps its saved contents; only an empty answer removes it.
+  Unchanged content comes back as the same instances. A lean first-screen
+  snapshot is stored separately, so startup can draw without parsing everything.
+- `ServerStatus`: every JSON call and player probe reports whether the server
+  answered. Screens that failed to load observe `recovered` and try again.
+  `HomeController.keepConnected` runs the retry loop (2, 5, 15, then every 30 s,
+  and at once when the network returns) while the app is in front.
 - `CatalogIndex.classify/rows` are pure functions that are safe to call on a
   worker thread. They build origin and language shelves (for example "Korean
   Shows & Movies", "Hindi & Indian Cinema", "British", "Japanese & Anime") and
   genre shelves from audio languages, original-title script, production
   locations and studios. Rows with fewer than five items are hidden.
 - `CatalogRepository` persists the complete index for each account
-  (server + user), with lazily loaded first-episode audio hints.
+  (server + user), with lazily loaded first-episode audio hints. The index is
+  downloaded again only when a one-item query shows a different title count or
+  newest date, or after 30 minutes. Other metadata edits can take that long to
+  appear.
 
 ## Images (`data.ImageUrls`, `image.*`)
 
