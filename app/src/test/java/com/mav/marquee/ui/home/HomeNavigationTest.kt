@@ -333,6 +333,33 @@ class HomeNavigationTest {
             useUnmergedTree = true).assertExists()
     }
 
+    @Test fun refreshedRowsKeepFocusOnTheSameCardInTheSamePlace() {
+        fun focusedCard() = compose.onNode(isFocused() and hasAnyAncestor(hasTestTag("home/${focused()!!.first}/${focused()!!.second}")),
+            useUnmergedTree = true).fetchSemanticsNode()
+        dispatch(KeyEvent.KEYCODE_DPAD_DOWN); settle()
+        repeat(4) { dispatch(KeyEvent.KEYCODE_DPAD_RIGHT); settle() }
+        val selected = requireNotNull(focused())
+        val before = focusedCard()
+        val row = snapshot.rows[1]
+        val added = row.items.first().copy(id = "added", name = "Added")
+        val shelf = snapshot.rows.first().copy(key = "new-shelf", title = "New shelf")
+        compose.runOnIdle {
+            HomeController.set(snapshot.copy(userId = Session.userId,
+                rows = listOf(shelf, snapshot.rows.first(), row.copy(items = listOf(added) + row.items)) + snapshot.rows.drop(2)))
+            androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+        }
+        compose.mainClock.advanceTimeByFrame(); compose.waitForIdle()
+        assertEquals(selected, focused())
+        val after = focusedCard()
+        assertEquals("the focused node was not replaced", before.id, after.id)
+        assertEquals(before.boundsInRoot, after.boundsInRoot)
+        assertEquals(2, HomeController.column.firstVisibleItemIndex)
+        dispatch(KeyEvent.KEYCODE_DPAD_LEFT)
+        compose.mainClock.advanceTimeByFrame(); compose.waitForIdle()
+        assertEquals(row.key to row.items[row.items.indexOfFirst { it.id == selected.second } - 1].id, focused())
+        focusedCard()
+    }
+
     @Test fun isolatedScrollFinishesInExactlyOneFrameWithNoAnimationWork() {
         dispatch(KeyEvent.KEYCODE_DPAD_DOWN, release = false)
         compose.mainClock.advanceTimeByFrame(); compose.waitForIdle()

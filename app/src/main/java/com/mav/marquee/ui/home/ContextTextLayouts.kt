@@ -18,6 +18,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
+import com.mav.marquee.data.HomeRow
 import com.mav.marquee.data.Item
 import com.mav.marquee.ui.theme.MarqueeColors
 import com.mav.marquee.ui.theme.MarqueeDims
@@ -87,6 +88,21 @@ internal object ContextTextLayouts {
         for (item in items) { if (cached(item) == null) prepare(item, env, m); yield() }
     }
     fun trim() { entries.trimToSize(96) }
+}
+
+/**
+ * Titles a few D-pad presses away from the focused card, nearest first. [anchor] gives each row's first
+ * visible card. At most about 70, so the layouts near focus never evict each other.
+ */
+internal fun contextWarmOrder(rows: List<HomeRow>, focusedRow: Int, anchor: (String) -> Int): List<Item> {
+    val result = LinkedHashMap<String, Item>()
+    for (index in listOf(focusedRow, focusedRow + 1, focusedRow - 1, focusedRow + 2, focusedRow - 2)) {
+        val row = rows.getOrNull(index) ?: continue
+        val at = anchor(row.key)
+        val span = if (index == focusedRow) at - 8..at + 16 else at - 2..at + 8
+        for (card in span.sortedBy { kotlin.math.abs(it - at) }) row.items.getOrNull(card)?.let { result.putIfAbsent(it.id, it) }
+    }
+    return result.values.toList()
 }
 
 @Composable

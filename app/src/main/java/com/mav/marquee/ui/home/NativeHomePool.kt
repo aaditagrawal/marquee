@@ -14,8 +14,12 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
@@ -42,23 +46,73 @@ import com.mav.marquee.ui.theme.MarqueeDims
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.coroutines.CoroutineScope
 
-/** Fixed physical focus/View nodes. Binding reads never enter a card's composition. */
-private class HomePool(val rows: ImmutableList<HomeRowUi>) {
+/**
+ * Fixed physical focus/View nodes. Binding reads never enter a card's composition.
+ * One pool serves every snapshot: [update] keeps each node on the card it shows, so focus never moves
+ * and only changed cards are bound again.
+ */
+private class HomePool(initial: ImmutableList<HomeRowUi>) {
+    private class Content(val rows: ImmutableList<HomeRowUi>, val data: List<List<NativeCardData>>)
+    private var content by mutableStateOf(Content(initial, initial.map { cards(it, emptyList()) }), referentialEqualityPolicy())
+    val rows: ImmutableList<HomeRowUi> get() = content.rows
     val row = Array(5) { mutableIntStateOf(0) }
     val card = Array(5) { Array(11) { mutableIntStateOf(-1) } }
     val focus = Array(5) { Array(11) { FocusRequester() } }
     val revision = Array(5) { Array(11) { mutableIntStateOf(0) } }
     val views = Array(5) { arrayOfNulls<NativeCardView>(11) }
     val rowRevision = Array(5) { mutableIntStateOf(0) }
-    val data = rows.map { r -> r.items.map { NativeCardData(it, r.wide) } }
-    private val firstNeeded = rows.first().items.take(if (rows.first().wide) 4 else 6).map { it.id }.toSet()
+    private var firstNeeded = needed(initial)
     init {
         rows.forEach { HomeController.rowState(it.key) }
         val first = (HomeController.column.firstVisibleItemIndex - 2).coerceAtLeast(0)
         for (slot in 0 until 5) bindRow(slot, first + slot)
         HomePerf.firstRowNeeds(firstNeeded)
     }
-    fun item(slot: Int, cell: Int): NativeCardData? = data.getOrNull(row[slot].intValue)?.getOrNull(card[slot][cell].intValue)
+    private fun needed(rows: List<HomeRowUi>) = rows.first().let { r -> r.items.take(if (r.wide) 4 else 6).mapTo(HashSet()) { it.id } }
+    private fun activeCells(r: HomeRowUi?) = if (r?.wide == true) 9 else 11
+    private fun cards(r: HomeRowUi, old: List<NativeCardData>): List<NativeCardData> {
+        val known = old.associateBy { it.item.id }
+        return r.items.map { item -> known[item.id]?.takeIf { it.item === item && it.wide == r.wide } ?: NativeCardData(item, r.wide) }
+    }
+    /**
+     * Shows [next]. The scroll anchors must already point into it (HomeController does that with the snapshot).
+     * Returns false when there was nothing to do.
+     */
+    fun update(next: ImmutableList<HomeRowUi>): Boolean {
+        val old = content
+        if (next === old.rows) return false
+        val keys = Array(5) { old.rows.getOrNull(row[it].intValue)?.key }
+        val ids = Array(5) { slot -> Array(11) { cell -> item(slot, cell)?.item?.id } }
+        val focusedKey = old.rows.getOrNull(HomeController.physicalFocusRow)?.key
+        for (slot in 0 until 5) detach(slot)
+        val before = HashMap<String, Int>()
+        old.rows.forEachIndexed { index, r -> before[r.key] = index }
+        content = Content(next, next.map { r ->
+            val index = before[r.key]
+            if (index != null && old.rows[index] === r) old.data[index] else cards(r, index?.let { old.data[it] }.orEmpty())
+        })
+        next.forEach { HomeController.rowState(it.key) }
+        val anchor = HomeController.column.firstVisibleItemIndex.coerceIn(next.indices)
+        HomeController.physicalFocusRow = next.indexOfFirst { it.key == focusedKey }.takeIf { it >= 0 } ?: anchor
+        for (slot in 0 until 5) {
+            val index = keys[slot]?.let { key -> next.indexOfFirst { it.key == key } } ?: -1
+            val r = next.getOrNull(index)
+            row[slot].intValue = index
+            for (cell in 0 until 11) {
+                val id = ids[slot][cell]
+                card[slot][cell].intValue = if (r == null || id == null || cell >= activeCells(r)) -1 else r.items.indexOfFirst { it.id == id }
+            }
+        }
+        revealRow(anchor)
+        for (slot in 0 until 5) next.getOrNull(row[slot].intValue)?.let { r ->
+            revealCard(row[slot].intValue, HomeController.rowState(r.key).firstVisibleItemIndex)
+            for (cell in 0 until 11) item(slot, cell)?.let { HomeController.attachFocus(r.key, it.item.id, focus[slot][cell]) }
+        }
+        val needed = needed(next)
+        if (needed != firstNeeded) { firstNeeded = needed; HomePerf.firstRowNeeds(needed) }
+        return true
+    }
+    fun item(slot: Int, cell: Int): NativeCardData? = content.data.getOrNull(row[slot].intValue)?.getOrNull(card[slot][cell].intValue)
     private fun detach(slot: Int) {
         val r = rows.getOrNull(row[slot].intValue) ?: return
         for (cell in 0 until 11) item(slot, cell)?.let { HomeController.detachFocus(r.key, it.item.id, focus[slot][cell]) }
@@ -68,7 +122,7 @@ private class HomePool(val rows: ImmutableList<HomeRowUi>) {
         row[slot].intValue = index
         val r = rows.getOrNull(index)
         val first = r?.let { HomeController.rowState(it.key).firstVisibleItemIndex - 2 } ?: -2
-        val active = if (r?.wide == true) 9 else 11
+        val active = activeCells(r)
         for (cell in 0 until 11) {
             card[slot][cell].intValue = if (cell < active) first + cell else -1
             item(slot, cell)?.let { HomeController.attachFocus(r!!.key, it.item.id, focus[slot][cell]) }
@@ -119,14 +173,17 @@ private class HomePool(val rows: ImmutableList<HomeRowUi>) {
 
 @Composable
 internal fun NativeHomeRows(rows: ImmutableList<HomeRowUi>, positions: FloatArray, modifier: Modifier) {
-    val pool = remember(rows) { Snapshot.withoutReadObservation { HomePool(rows) } }
+    val pool = remember { Snapshot.withoutReadObservation { HomePool(rows) } }
+    val replaced = remember(rows) { Snapshot.withoutReadObservation { pool.update(rows) } }
     val scope = rememberCoroutineScope(); val nav = LocalNavigator.current
-    DisposableEffect(pool) {
+    DisposableEffect(pool) { onDispose { pool.dispose() } }
+    DisposableEffect(rows) {
         val reveal: (Int) -> Unit = pool::revealRow
         val callbacks = rows.mapIndexed { index, row -> row.key to { i: Int -> pool.revealCard(index, i) } }.toMap()
         HomeController.revealRows = reveal; HomeController.revealCards.putAll(callbacks)
+        // Only moves focus when the focused card is gone; otherwise its node already has it.
+        if (replaced && !HomeController.restoreHero) HomeController.focusRestored()
         onDispose {
-            pool.dispose()
             if (HomeController.revealRows === reveal) HomeController.revealRows = null
             callbacks.forEach { (key, callback) -> if (HomeController.revealCards[key] === callback) HomeController.revealCards.remove(key) }
         }
@@ -134,7 +191,7 @@ internal fun NativeHomeRows(rows: ImmutableList<HomeRowUi>, positions: FloatArra
     val density = LocalDensity.current
     Box(modifier.traceMeasure("Marquee:HomeContainer:measure")) {
         AndroidView(factory = { NativeViewportView(it, pool, density) }, modifier = Modifier.fillMaxSize(),
-            update = { view -> pool.rowRevision.forEach { it.intValue }; view.bind(pool, positions) },
+            update = { view -> pool.rowRevision.forEach { it.intValue }; view.bind(positions) },
             onRelease = { it.release() })
         repeat(5) { slot ->
             NativePoolRow(pool, slot, positions, scope) { r, item ->
@@ -197,17 +254,17 @@ private fun NativePoolCell(pool: HomePool, slot: Int, cell: Int, scope: Coroutin
 }
 
 /** One viewport bridge; the native rows retain their own child display lists. */
-private class NativeViewportView(context: Context, pool: HomePool,
+private class NativeViewportView(context: Context, private val pool: HomePool,
     private val density: androidx.compose.ui.unit.Density) : ViewGroup(context) {
     private val tops = IntArray(5)
     private val rails = Array(5) { NativeRailView(context, pool, it, density).also(::addView) }
     init { isFocusable = false; importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
-    fun bind(current: HomePool, positions: FloatArray) {
-        val first = HomeController.column.firstVisibleItemIndex.coerceIn(current.rows.indices)
+    fun bind(positions: FloatArray) {
+        val first = HomeController.column.firstVisibleItemIndex.coerceIn(pool.rows.indices)
         for (slot in rails.indices) {
-            val rail = rails[slot]; val row = current.row[slot].intValue
-            rail.bind(current)
-            rail.visibility = if (row in current.rows.indices) View.VISIBLE else View.INVISIBLE
+            val rail = rails[slot]; val row = pool.row[slot].intValue
+            rail.bind()
+            rail.visibility = if (row in pool.rows.indices) View.VISIBLE else View.INVISIBLE
             tops[slot] = (positions.getOrElse(row) { 0f } - positions[first] + with(density) { 36.dp.toPx() }).toInt()
             rail.offsetTopAndBottom(tops[slot] - rail.top)
         }
@@ -224,7 +281,7 @@ private class NativeViewportView(context: Context, pool: HomePool,
 }
 
 /** Native rail children retain their drawing and exact positions. */
-private class NativeRailView(context: Context, private var pool: HomePool, private val slot: Int,
+private class NativeRailView(context: Context, private val pool: HomePool, private val slot: Int,
     private val density: androidx.compose.ui.unit.Density) : ViewGroup(context) {
     private val lefts = IntArray(11)
     private val cards = Array(11) { cell ->
@@ -236,13 +293,7 @@ private class NativeRailView(context: Context, private var pool: HomePool, priva
     // Artwork/captions stay within native child bounds; Compose owns the outer focus ring.
     // Clip native children so the retained offscreen cards need not be recorded.
     init { clipChildren = true; clipToPadding = true; isFocusable = false; importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
-    fun bind(current: HomePool) {
-        if (pool !== current) {
-            if (com.mav.marquee.BuildConfig.BUILD_TYPE == "profile") Log.d("MarqueeNativeRail", "slot=$slot rebind pool ${pool.rows.size} -> ${current.rows.size}")
-            cards.forEachIndexed { cell, view -> if (pool.views[slot][cell] === view) pool.views[slot][cell] = null }
-            pool = current
-            cards.forEachIndexed { cell, view -> pool.views[slot][cell] = view }
-        }
+    fun bind() {
         val r = pool.rows.getOrNull(pool.row[slot].intValue)
         val pitch = with(density) { ((if (r?.wide == true) MarqueeDims.LandscapeWidth else MarqueeDims.PosterWidth) + MarqueeDims.CardGap).toPx() }
         val first = r?.let { HomeController.rowState(it.key).firstVisibleItemIndex } ?: 0

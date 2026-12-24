@@ -37,6 +37,28 @@ internal suspend fun Call.await(): Response = suspendCancellableCoroutine { cont
     })
 }
 
+/**
+ * Await the whole answer. [read] runs on OkHttp's worker thread and the response is closed after it, so
+ * cancelling the coroutine aborts the request at any point, including halfway through the body.
+ */
+internal suspend fun <T> Call.awaitRead(read: (Response) -> T): T = suspendCancellableCoroutine { cont ->
+    cont.invokeOnCancellation { runCatching { cancel() } }
+    enqueue(object : Callback {
+        override fun onFailure(call: Call, e: IOException) { if (cont.isActive) cont.resumeWithException(e) }
+        override fun onResponse(call: Call, response: Response) {
+            val result = runCatching { response.use(read) }
+            if (cont.isActive) cont.resumeWith(result)
+        }
+    })
+}
+
+/**
+ * The server could not be reached, or a proxy in front of it says it is not up yet (502-504, which
+ * Jellyfin itself also answers while starting). Worth another try, unlike a refused request.
+ */
+internal fun Throwable.isConnectivityFailure(): Boolean =
+    this is IOException && (this !is HttpException || code in 502..504)
+
 internal fun url(base: String, path: String, build: HttpUrl.Builder.() -> Unit = {}): HttpUrl =
     "$base$path".toHttpUrl().newBuilder().apply(build).build()
 
