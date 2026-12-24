@@ -222,6 +222,8 @@ object HomeController {
     private var lastFetch = 0L
     /** The last refresh missed something because the server could not be reached. */
     private var refreshFailed = false
+    /** Consecutive retries for the optional shelves alone. Bounded, so one slow endpoint can't keep Home reloading. */
+    private var tailRetries = 0
     /** Playback ended since the last refresh, so Continue Watching is out of date whatever its age. */
     private var watchedSince = false
     private var resumed = false
@@ -359,11 +361,16 @@ object HomeController {
                 catch (_: Exception) { }
             }
             try {
-                val result = HomeRepository.fetch(app) { withContext(Dispatchers.Main.immediate) { error.value = null; set(it) } }
-                refreshFailed = result.failure?.isConnectivityFailure() == true
+                val result = HomeRepository.fetch(app) {
+                    // A message about saved shelves stays until the whole refresh has succeeded.
+                    withContext(Dispatchers.Main.immediate) { if (snapshot.value == null) error.value = null; set(it) }
+                }
+                val retryTail = result.tailFailure?.isConnectivityFailure() == true && tailRetries < 2
+                tailRetries = if (retryTail) tailRetries + 1 else if (result.tailFailure == null) 0 else tailRetries
+                refreshFailed = result.failure?.isConnectivityFailure() == true || retryTail
                 if (result.failure == null) { lastFetch = SystemClock.elapsedRealtime(); watchedSince = false }
                 else Log.w("Marquee", "home refresh incomplete: ${result.failure.javaClass.simpleName}")
-                error.value = null
+                error.value = if (result.failure == null) null else "Couldn't refresh everything · Showing your saved library"
                 set(result.snapshot)
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
@@ -431,7 +438,7 @@ object HomeController {
         snapshot.value = null; billboard.value = null; hero.value = null; heroArtwork.value = null; context.value = null; user.value = null; focusFlow.value = null
         physicalFocusRow = 0; revealRows = null; revealCards.clear()
         focusTargets.clear(); rowStates.clear(); cardScrolls.clear(); restore = null; restoreHero = true; restoreControl = "play"; initialFocusPending = true; collapsed.value = false; preloaded = false; lastFetch = 0
-        refreshFailed = false; watchedSince = false; afterPlaybackJob?.cancel(); afterPlaybackJob = null
+        refreshFailed = false; tailRetries = 0; watchedSince = false; afterPlaybackJob?.cancel(); afterPlaybackJob = null
         refreshJob?.cancel(); refreshJob = null
         preloadJob?.cancel(); preloadJob = null; prefetchJob?.cancel(); prefetchJob = null
         column.requestScrollToItem(0)

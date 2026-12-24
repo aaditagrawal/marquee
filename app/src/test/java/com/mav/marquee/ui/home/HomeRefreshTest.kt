@@ -95,6 +95,18 @@ class HomeRefreshTest {
         assertEquals(recoveries + 1, ServerStatus.recovered.value)
     }
 
+    @Test fun partialFailureSaysSoUntilARefreshSucceeds() {
+        refresh()
+        assertNull(HomeController.error.value)
+        server.failing = setOf("/UserItems/Resume")
+        refresh()
+        assertNotNull(HomeController.error.value)
+        assertTrue("the saved row stays", rows.any { it.key == "resume" })
+        server.failing = setOf("collections")
+        refresh()
+        assertNull("an optional shelf is not worth a message", HomeController.error.value)
+    }
+
     @Test fun returningNetworkRetriesAtOnce() {
         server.down = true
         refresh()

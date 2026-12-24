@@ -2,6 +2,7 @@ package com.mav.marquee.player
 
 import com.mav.marquee.data.ServerStatus
 import com.mav.marquee.data.Session
+import com.mav.marquee.data.isUnreachable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -45,7 +46,6 @@ internal object JfApi {
     private val json = Json { ignoreUnknownKeys = true }
     private val JSON = "application/json".toMediaType()
 
-    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class) // ConnectionRecovery
     private suspend fun call(req: Request): JsonElement? = withContext(Dispatchers.IO) {
         try {
             Env.http.newBuilder().callTimeout(10, java.util.concurrent.TimeUnit.SECONDS).build().newCall(req).execute().use { r ->
@@ -55,7 +55,7 @@ internal object JfApi {
                 if (body.isBlank()) null else json.parseToJsonElement(body)
             }
         } catch (e: IOException) {
-            if (ConnectionRecovery.isUnreachable(e)) ServerStatus.unreachable()
+            if (e.isUnreachable()) ServerStatus.unreachable()
             throw e
         }
     }

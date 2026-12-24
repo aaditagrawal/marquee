@@ -23,8 +23,8 @@ uv run --no-project python tools/publish_manifest.py --write
 ```
 
 - Files: **411** (including this manifest)
-- Total size: **18,847,558 bytes** (excluding this manifest)
-- SHA-256 of the sorted listing: `66287e8998b0ef7f85b077ae5a66d13ad5bd80ad147a4d314fefea79ea00b898`
+- Total size: **18,853,518 bytes** (excluding this manifest)
+- SHA-256 of the sorted listing: `12cb3e35c10c5a11f15fd222eb4c6798585887a3575fc565880a1a559eb0bd48`
 
 The listing is the `sha256sum` output for every file except this manifest, one
 `<sha256><two spaces><path><newline>` line per file in the order below, hashed as UTF-8.
@@ -72,20 +72,20 @@ This manifest cannot contain its own hash, so it is listed without one.
 | `app/src/main/java/com/mav/marquee/MarqueeApplication.kt` | 2,485 | `ca88ff75c2f438530fd748be47e1d1660a45acdc858bf72ae9696ef7bde73dae` |
 | `app/src/main/java/com/mav/marquee/data/CatalogIndex.kt` | 7,496 | `20b2680bb2eb72764f32e3276cf5bdd575f2a894f6042e07ea5f5aeb83552691` |
 | `app/src/main/java/com/mav/marquee/data/CatalogRepository.kt` | 5,064 | `381a9857c15cc16703437294a4ea0a4ab2d63df4860c6cf6fa7549f959c0b1cd` |
-| `app/src/main/java/com/mav/marquee/data/HomeRepository.kt` | 12,679 | `da402525b5e935f89bb587ff0b130a52f7ea7f7c01efc46f537e2e5b7cba4f2f` |
-| `app/src/main/java/com/mav/marquee/data/Http.kt` | 3,268 | `98b219ecd33c0f66275fb41c16bd5c763194c9884a2a544a1a8a3cf14deba8a1` |
+| `app/src/main/java/com/mav/marquee/data/HomeRepository.kt` | 13,026 | `fdaff9b3c443ff868aa22c7cbd20832ef585897bc0949bd52258573a82b2ce9c` |
+| `app/src/main/java/com/mav/marquee/data/Http.kt` | 3,959 | `c1121b260228683d724ded0b4be1531d016622dd3e7f3edb6f2780be7292aadb` |
 | `app/src/main/java/com/mav/marquee/data/ImageUrls.kt` | 5,715 | `84143a24f89c774a0cc3a07777fdd65cad07132352fdc702f34a5182b27826b2` |
-| `app/src/main/java/com/mav/marquee/data/JellyfinRepository.kt` | 16,447 | `d3da97dec63fb596098a6b963c54e244362a53457e5f7f90a7253dd17a437713` |
+| `app/src/main/java/com/mav/marquee/data/JellyfinRepository.kt` | 16,469 | `e685634660058f630b840776c90080c5007396bc3645ab2f13f6ceb8df77741b` |
 | `app/src/main/java/com/mav/marquee/data/Models.kt` | 9,077 | `7ee26bfb65bf3dc227924520f44a2a767d32058f2c0b4e48d2ec0163e311ca25` |
 | `app/src/main/java/com/mav/marquee/data/ServerAddress.kt` | 3,897 | `e13245d6f0ef353672845fef93a048082e01a887822c78cc76c032743d72e970` |
 | `app/src/main/java/com/mav/marquee/data/ServerMove.kt` | 4,474 | `11a378c7079669226a95a6d4d7f6139ee12a73853302b836bbb248fa547c8ca0` |
 | `app/src/main/java/com/mav/marquee/data/ServerProbe.kt` | 6,913 | `3832cec7ef2ffacabe70705236f979f1a3f90564b951df1d5db287e2cce31c78` |
-| `app/src/main/java/com/mav/marquee/data/ServerSignIn.kt` | 3,406 | `3e14f3896b21fea4f8dd3891dccf9e7780be14579d8031add8412f2ac8ca2a4d` |
+| `app/src/main/java/com/mav/marquee/data/ServerSignIn.kt` | 3,719 | `6ff069f267622a0298e9b8316fbeca8fae009e63cc511f273dc2498621c76d4f` |
 | `app/src/main/java/com/mav/marquee/data/ServerStatus.kt` | 1,098 | `b3bc332d43bc81502bd1cdad81782a2c10b4ade1520ccc58372043ca2726db97` |
 | `app/src/main/java/com/mav/marquee/data/Session.kt` | 10,492 | `b62bcef45c7fc166de906caf1969cd4248b5b9c760823ed3e82c769ce9d87a3d` |
 | `app/src/main/java/com/mav/marquee/image/BlurHash.kt` | 2,789 | `58fa8292c410b7f1dd194b9878edda980c493590b4f7f8bb79230921a80b6f78` |
 | `app/src/main/java/com/mav/marquee/image/HeroArt.kt` | 8,156 | `61eaf8218ce26e47c0046312cf4d3ac105831958cf624dd52c04d2d668cce91d` |
-| `app/src/main/java/com/mav/marquee/image/MarqueeImages.kt` | 9,953 | `cecb369bf551525aae326bc2005d1cf5cf5e479b89a7fc851cafe7182e92609b` |
+| `app/src/main/java/com/mav/marquee/image/MarqueeImages.kt` | 10,599 | `733d58f77ee1626ff273871ca2b60794563f2ec5e2220cc55a73c4d43d264fe4` |
 | `app/src/main/java/com/mav/marquee/image/RemoteImage.kt` | 5,926 | `27bcfdeaa3bc072da837c627e85d5cff070819ea0d06a289159015bb94bacb33` |
 | `app/src/main/java/com/mav/marquee/image/RetryOnRecovery.kt` | 1,116 | `d65a7525b2c5f5827dc29537371e9b9e8328e018a45de372ba021aedbd96e67a` |
 | `app/src/main/java/com/mav/marquee/image/StartupArt.kt` | 2,367 | `179f17d98080a2d35c10e6c556c28e4bdd7a924e3bbce934caceb789ef0f99dd` |
@@ -94,11 +94,11 @@ This manifest cannot contain its own hash, so it is listed without one.
 | `app/src/main/java/com/mav/marquee/player/AudioSelection.kt` | 1,917 | `0bcfe60724fe4b013439b00a3423b58ffeadad3fa583b49cb8eccb768951b4cd` |
 | `app/src/main/java/com/mav/marquee/player/BraviaVu1Profile.kt` | 10,128 | `dd671c26ade58f2c2676a2bccb1a680c0060243e25010f8bf5829d6e1d4f726c` |
 | `app/src/main/java/com/mav/marquee/player/BufferedLiveStream.kt` | 4,064 | `2e7e9c2ae18e9661053594ab7677c606480b1855ba247598d8ddc59b0dc684db` |
-| `app/src/main/java/com/mav/marquee/player/ConnectionRecovery.kt` | 5,075 | `87a4ffcaec01c9a29ba82edf8269be037e3aff7e8c554bd060c8d1ea8a4f778a` |
+| `app/src/main/java/com/mav/marquee/player/ConnectionRecovery.kt` | 4,640 | `a2c52db2002b027d490a9297b42111b1322095180dc7ee24c89bf8de1de13c1d` |
 | `app/src/main/java/com/mav/marquee/player/DeviceCapabilities.kt` | 3,739 | `a521ac89f40b2a39be1e00180240970b9907824c19b8da03c49bf9e0e673c4ee` |
 | `app/src/main/java/com/mav/marquee/player/DeviceProfile.kt` | 17,724 | `834dcc6924de61107918ffa6f9fd200c59466eaa5ac27cc117efc37689053944` |
 | `app/src/main/java/com/mav/marquee/player/ExactPlaybackStart.kt` | 835 | `1c01fbf4dfc7dc7b5b69f43bf15d6dd97ed03f970b5dbfb228f149982154513f` |
-| `app/src/main/java/com/mav/marquee/player/JfApi.kt` | 8,292 | `da0a35c01bd10f613c578ec5b0cf9a3f41de5a12a22b9ef79c6b0b759723cb7a` |
+| `app/src/main/java/com/mav/marquee/player/JfApi.kt` | 8,215 | `2de49025af0e4b72c9207e9c28ffef654390edcc0e055acc949b4d57bd4c8053` |
 | `app/src/main/java/com/mav/marquee/player/LatestAtRate.kt` | 1,006 | `ca940279cd01a33b76a4d19a41bc08bbdcd64f66fa411399ed7e2be312cea805` |
 | `app/src/main/java/com/mav/marquee/player/MarqueeRenderersFactory.kt` | 16,134 | `87e63cd06d3cf8234a521dc6fabe245241a220bf4d793499742589354727f189` |
 | `app/src/main/java/com/mav/marquee/player/OsdViews.kt` | 8,683 | `6748137f311119f3469f74b32fe8b94aa12b98772c5a4c31c8413d6dc366f66e` |
@@ -106,11 +106,11 @@ This manifest cannot contain its own hash, so it is listed without one.
 | `app/src/main/java/com/mav/marquee/player/PlaybackCapabilities.kt` | 12,141 | `5ab67c0021ff88d600c8ce1a2d67d7cc29d096a0c85ce7abbde2397236d09e78` |
 | `app/src/main/java/com/mav/marquee/player/PlaybackPrewarm.kt` | 15,076 | `ee757a68ca80c259db368a62ed56d482be511416737e594fbb5aeca17634b6e5` |
 | `app/src/main/java/com/mav/marquee/player/PlaybackReports.kt` | 795 | `432afe2dab5fad070f7d2b28e7a57fdf50de8dfa0d5315c0a634d98abf360ecc` |
-| `app/src/main/java/com/mav/marquee/player/PlayerActivity.kt` | 104,008 | `6d8a983db6367ea8583725828b36dcecda87d89241cb9442d58fb473b09ba543` |
+| `app/src/main/java/com/mav/marquee/player/PlayerActivity.kt` | 104,274 | `9c54f26f95b7b9aad7e2caeee609ccd15a5f93dc22a971322b259fc8ffa4a3a9` |
 | `app/src/main/java/com/mav/marquee/player/PlayerOsd.kt` | 5,883 | `6cdb9ad9bd29d0ff63693ad8e089cc7893c171c4e54b29a4ac9e2a8cc8eb8dcc` |
 | `app/src/main/java/com/mav/marquee/player/PlayerPrefs.kt` | 1,569 | `2d3fa7253eea10237a5517e168d9d7392f29a586bb4c9a2703eba7e62ed4f628` |
 | `app/src/main/java/com/mav/marquee/player/PlayerTransport.kt` | 682 | `443604264bbaa3fa88ff83da691979a41cd8627edc231dfac2966266ec1148f6` |
-| `app/src/main/java/com/mav/marquee/player/PrewarmDataSource.kt` | 5,512 | `b36cecf99d1cd499c1437b65a9216b3fc4d16f67126763ef40a2f65582e82f2e` |
+| `app/src/main/java/com/mav/marquee/player/PrewarmDataSource.kt` | 5,597 | `6eb6ccc17e057939059ec04b6705ccd123c76b7a120e2c6609cb90a594cb979f` |
 | `app/src/main/java/com/mav/marquee/player/PrewarmExtractors.kt` | 8,876 | `d0e4f55cd6b59895a64803dd1c70748ccc60f2292f569490fc53bf923ad070a2` |
 | `app/src/main/java/com/mav/marquee/player/PrewarmPolicy.kt` | 952 | `fc4f572cc3abbb449c39001db1af61f47e7422dbf2f7248d5bbf9e0bdbe2add1` |
 | `app/src/main/java/com/mav/marquee/player/RemuxSyncIndex.kt` | 5,826 | `93c8946cb294df3856f240dd0f6c9a7917bb69bc2ae17a8575dc550e15b69378` |
@@ -135,13 +135,13 @@ This manifest cannot contain its own hash, so it is listed without one.
 | `app/src/main/java/com/mav/marquee/ui/components/NavWorkTrace.kt` | 1,192 | `89191054752b8b94bfc39b118c40d334b725db3ae4d76dd475b0ce7b1e3f6239` |
 | `app/src/main/java/com/mav/marquee/ui/components/NavigationScroll.kt` | 866 | `393d941dd7ab3a2be737859c1abb946cd092d367b21c37cc6d6ed444665c83b1` |
 | `app/src/main/java/com/mav/marquee/ui/components/NoopLazyPrefetch.kt` | 837 | `64f93635a686fff4ce23b70e201abe1ffa35ce8d239f4b470c868c9f64bf21df` |
-| `app/src/main/java/com/mav/marquee/ui/detail/DetailModel.kt` | 17,186 | `4b7c5f4b9e3b0763c57aed1d062ea03eea45b6bf46b6e2a08c369204fbc160c5` |
+| `app/src/main/java/com/mav/marquee/ui/detail/DetailModel.kt` | 17,363 | `29aec1c55e24b6f8c9ada391b13fc42b3837260666eeff7c4b53f34763a601fa` |
 | `app/src/main/java/com/mav/marquee/ui/detail/DetailPrewarm.kt` | 1,474 | `0123a4f3e224bce8f6f444da2175c794785dbe76ba1a69f581d1a91b35f624e6` |
 | `app/src/main/java/com/mav/marquee/ui/detail/DetailScreen.kt` | 48,754 | `f41b8f2355709e36cba4b8571f7c2e4162010e56b03591c8f580ff2d0ccd9b82` |
 | `app/src/main/java/com/mav/marquee/ui/detail/SynopsisSheet.kt` | 9,693 | `8f82e92b7c1f969c1686bcac701af52c86d7df1d7e55050459dcc4a5dfe33c98` |
 | `app/src/main/java/com/mav/marquee/ui/home/ContextTextLayouts.kt` | 6,088 | `a39f9c17cb16d0a5915c367d6e16a2d92650b9eb737885fee3d6057dc25a06db` |
 | `app/src/main/java/com/mav/marquee/ui/home/HeroTextLayouts.kt` | 4,677 | `52483d11718294737a8ec648ae1ac2d80d6d118a663d41fdfcb70650a1460d06` |
-| `app/src/main/java/com/mav/marquee/ui/home/HomeController.kt` | 30,129 | `08545c98f4b84d2c9a7bac85598bf2158bed86418e987304268b94230863ae23` |
+| `app/src/main/java/com/mav/marquee/ui/home/HomeController.kt` | 30,786 | `c6bfc418c870a856acf76da042ccedf3de077fe410fb9c20144f4a68435de599` |
 | `app/src/main/java/com/mav/marquee/ui/home/HomePrewarm.kt` | 1,574 | `8899dc2ddbd2fef22e8774720f6e8a84f5d92636f20e78dd75ac348e490e4196` |
 | `app/src/main/java/com/mav/marquee/ui/home/HomeRowUi.kt` | 1,315 | `4aac4b61d904212337c8370fcedeb6be4e32d2d74d9658bcf96728cacade8635` |
 | `app/src/main/java/com/mav/marquee/ui/home/HomeScreen.kt` | 33,132 | `ccf6ee48cf40d0dcdb4f5b4b27799274bc917c999f2c2d6dbdefc495f4f663e9` |
@@ -168,7 +168,7 @@ This manifest cannot contain its own hash, so it is listed without one.
 | `app/src/main/java/com/mav/marquee/ui/library/kit/ScreenTestPolicy.kt` | 1,359 | `9e3b0cf6642791320df1af72df76171f662863840c6a02c1593ed4458a934718` |
 | `app/src/main/java/com/mav/marquee/ui/library/kit/Sheet.kt` | 7,797 | `ebd5f75b5826db03bb6c050a8128c5c2507d68a588bca26e110d0bbbb0d7f928` |
 | `app/src/main/java/com/mav/marquee/ui/library/kit/TextSheet.kt` | 3,199 | `337047c6ced2a545f02c9643a8482ec0ac92abb050b9a5b9b6d9c016501724ed` |
-| `app/src/main/java/com/mav/marquee/ui/login/LoginScreen.kt` | 14,723 | `cd676cc07bec31050119621165807a9dde1222e24470fe757c1c90f6ee9f7806` |
+| `app/src/main/java/com/mav/marquee/ui/login/LoginScreen.kt` | 15,086 | `e1af292f646de2650e0d29ee0ea4e381f04aaec2154418d280298fe4503cb866` |
 | `app/src/main/java/com/mav/marquee/ui/nav/MarqueeNavHost.kt` | 1,243 | `20f6cbeb334d74c45ab71a22b5b4c43ff081eb415a7108645e227869e9dc050f` |
 | `app/src/main/java/com/mav/marquee/ui/nav/Playback.kt` | 1,581 | `b90c0cc169473b99793e70d089807d4c8871eab5e6229edb7f90b86105b3cac1` |
 | `app/src/main/java/com/mav/marquee/ui/nav/Route.kt` | 2,430 | `55d4fccb2176ed7087d85b642973e4ff444db55ada1283b6a2937fd3b8adca8a` |
@@ -206,14 +206,14 @@ This manifest cannot contain its own hash, so it is listed without one.
 | `app/src/profile/AndroidManifest.xml` | 407 | `64e35f6b18d681e7ca5d01d076655c9ee2fb193580a6b124db2196a5babc9e2a` |
 | `app/src/test/java/com/mav/marquee/data/AuthOriginTest.kt` | 3,722 | `02efb05994a70b3e230baa6255ce9d156ea71b4caea648628d2aff70ba7429db` |
 | `app/src/test/java/com/mav/marquee/data/CatalogIndexTest.kt` | 5,407 | `07b0426a1125f35a6e9a3bbb4dd79267941585a2e3fc706c6db8ee13d0d60dcc` |
-| `app/src/test/java/com/mav/marquee/data/FakeHomeServer.kt` | 4,841 | `cc375508bffecdde751c7c99877413bff3bbfae7e1a41d9174e1c60a62d29cf3` |
+| `app/src/test/java/com/mav/marquee/data/FakeHomeServer.kt` | 4,895 | `a05f37ee7ea2c6933bd5cae15ee7479cdde3fd104bbd6b2f72a8624aa7175ebb` |
 | `app/src/test/java/com/mav/marquee/data/FakeJellyfin.kt` | 2,890 | `d0af42e8e0dea3187f1c7d11423b4fa0b44c50c0fe7b0adfefdfa2c7bc611df9` |
-| `app/src/test/java/com/mav/marquee/data/HomeRepositoryTest.kt` | 6,655 | `6773072e08a2f48068e7a4060b7acfd5674498723478fd8f6d4a8e99df754881` |
+| `app/src/test/java/com/mav/marquee/data/HomeRepositoryTest.kt` | 7,199 | `0479c5a9ced7ce89bb236c1556ab1e020f3d75b9e047323334b262de14959bd6` |
 | `app/src/test/java/com/mav/marquee/data/ServerAddressTest.kt` | 3,378 | `87609d0043b5a1d107080c9e19d9fd6cf39f0d66bdb4c1ba8548b0988bafd1ab` |
-| `app/src/test/java/com/mav/marquee/data/ServerMoveTest.kt` | 8,744 | `835a5fe834ce40e0d7bce5b945af4861674793ffe9243ea024287b359b5e05c3` |
+| `app/src/test/java/com/mav/marquee/data/ServerMoveTest.kt` | 9,740 | `094ec2ffd498a64445e951058951be79f0193a54f53ba7dda4d185b43ccfacea` |
 | `app/src/test/java/com/mav/marquee/data/ServerProbeTest.kt` | 8,879 | `29460e2593a819bf864b627dc50b7625a6477c87f5ec7fb4641db28f29284d2d` |
 | `app/src/test/java/com/mav/marquee/data/ServerStatusTest.kt` | 730 | `2d8f84cc16f6e35a3bcc117b5052866f5a9c9aac2a9debab8e16e63fecc1f9bd` |
-| `app/src/test/java/com/mav/marquee/image/ArtworkRecoveryTest.kt` | 5,770 | `aa91f762384f60661e2a3882fbea9f53e2bd7801b2cae64c8a6cae217a9b17bc` |
+| `app/src/test/java/com/mav/marquee/image/ArtworkRecoveryTest.kt` | 5,987 | `91c4ac246b5caa8df766b58bfc6409e18b8cd0fb781739479e6dfa5db9d1ac55` |
 | `app/src/test/java/com/mav/marquee/image/DeviceSizingTest.kt` | 1,412 | `4bec3f8c15271b05eb04ca346cc46d8a5015d80382fd4d3ea10891b8dc36005f` |
 | `app/src/test/java/com/mav/marquee/image/HeroArtDiskTest.kt` | 3,964 | `e79d0a5f0aac98ef0960ded57ce5718cdc7d804826f39b5cba8273d8dd080b82` |
 | `app/src/test/java/com/mav/marquee/login/LoginRenderTest.kt` | 3,988 | `6d704a6240f53777718fe38b1dcc80e19c2159e26e0992d263622d8e9a3a6a28` |
@@ -229,7 +229,7 @@ This manifest cannot contain its own hash, so it is listed without one.
 | `app/src/test/java/com/mav/marquee/offline/SkipButtonScreenshotTest.kt` | 2,962 | `96ab3d147c9f923464a37cebdcf4ba5c1ad8f28f6a9897ba760ce47ca906eabf` |
 | `app/src/test/java/com/mav/marquee/player/AudioSelectionTest.kt` | 8,067 | `bbe398cf233f90926dc223c36567ebc2bd066756cbab6ba1c1d35bb4ff3e1b9d` |
 | `app/src/test/java/com/mav/marquee/player/BufferedLiveStreamTest.kt` | 1,873 | `746455edd6dc61736c69e53f7a8d93c95ea49434d2307786bbf4e223e073a3b0` |
-| `app/src/test/java/com/mav/marquee/player/ConnectionRecoveryTest.kt` | 5,709 | `95d60a5fdaa82b85f673959fe67f412a45c5ee875f8efc445affbb6dd05b7090` |
+| `app/src/test/java/com/mav/marquee/player/ConnectionRecoveryTest.kt` | 5,679 | `02b612f61c4d7044fca512b28b6b991143fbf0efb1c62aebbbd1dfffba39d79d` |
 | `app/src/test/java/com/mav/marquee/player/DeviceCapabilityProfileTest.kt` | 7,552 | `c14066f4af83f17e519c0f6ae103557550a5dee2ec60f0aff13b89ea4cd22938` |
 | `app/src/test/java/com/mav/marquee/player/DeviceProfileBaselineTest.kt` | 12,592 | `2c3de6ff09cd04bec3e23d885d9c0adff966b9e303bf83948c80e2bc9096129b` |
 | `app/src/test/java/com/mav/marquee/player/PlaybackPrewarmTest.kt` | 6,367 | `5252872d3e686cff02b0d53f0ff26723786a2fc8764ac306049d0ddfff1847e0` |
@@ -237,7 +237,7 @@ This manifest cannot contain its own hash, so it is listed without one.
 | `app/src/test/java/com/mav/marquee/player/PlaybackRobustnessTest.kt` | 6,342 | `9de4bd7c280d2d294167c6b578d1aa85697d5de8df32024b2862edac873386d9` |
 | `app/src/test/java/com/mav/marquee/player/PlayerLifecycleTest.kt` | 2,615 | `d85c0e42d5984e49a98ed5fa7d39004e9eb73678d807c9bafd40f295c6e02936` |
 | `app/src/test/java/com/mav/marquee/player/PlayerOsdTest.kt` | 27,123 | `a2767d5e2ca4f0cfa84f0ae966be6887513d36c06bb9a44f825ead362e931a19` |
-| `app/src/test/java/com/mav/marquee/player/PlayerRecoveryTest.kt` | 10,124 | `b695875805f573faae70d673888a05992b8ed140c9f71dba9ba8234b57da83bb` |
+| `app/src/test/java/com/mav/marquee/player/PlayerRecoveryTest.kt` | 10,677 | `899e66a43f8514b8a1153b6e30e6b766aac111053bc72adcfd132c7abc29faa5` |
 | `app/src/test/java/com/mav/marquee/player/PrewarmPolicyTest.kt` | 2,206 | `2781a0b9db6a316f583c887ca535139f9fced34c037dbed45a954a0cebc0bcbe` |
 | `app/src/test/java/com/mav/marquee/player/ReferenceDevices.kt` | 2,401 | `b2103e3c1dfa3097629d8c2a31e3d5f6cddc0840c7035a59a85da35ccab7cdbf` |
 | `app/src/test/java/com/mav/marquee/player/SegmentPolicyTest.kt` | 7,530 | `5c2324d83b364f7411559bbd61e706e2449778954eda6a577aeb84f7c6720692` |
@@ -250,8 +250,8 @@ This manifest cannot contain its own hash, so it is listed without one.
 | `app/src/test/java/com/mav/marquee/ui/detail/DetailRecoveryTest.kt` | 4,730 | `d7bc189c4b4897e8c75d5735794c05c7126c74aed2007dbccce12ee14d80749f` |
 | `app/src/test/java/com/mav/marquee/ui/home/CaptionAndPrefetchTest.kt` | 3,380 | `eced7abae029502de80d0147803b1418590b5c55eec6f32e0ef13854a839d2a6` |
 | `app/src/test/java/com/mav/marquee/ui/home/CardFocusWorkTest.kt` | 7,291 | `12c758ab0d4bfe6a409ab76d207e1f0ccbb42bb9cb10e478f2afe316a9bc2658` |
-| `app/src/test/java/com/mav/marquee/ui/home/HomeNavigationTest.kt` | 21,216 | `3257ec06dbf152c8fba498f29cabd039d47f407cee9f644a94f706400c0f89fe` |
-| `app/src/test/java/com/mav/marquee/ui/home/HomeRefreshTest.kt` | 7,557 | `c3eb9f180385595fcacb9e3fe907c6048dcfd06da6447a1bc69cd9f8d58f7adc` |
+| `app/src/test/java/com/mav/marquee/ui/home/HomeNavigationTest.kt` | 21,305 | `8a087f669a1ff0830de7048bde310ac5d6c5d9cd686b264d4316fe8d08e3daf6` |
+| `app/src/test/java/com/mav/marquee/ui/home/HomeRefreshTest.kt` | 8,039 | `110f37eae8931ba168606a6b96fc8f9e67f598b85dd6cefd536e66f4cef45045` |
 | `app/src/test/java/com/mav/marquee/ui/home/InstantFrameAssertions.kt` | 2,033 | `2da26fa453478d318b3776ccf9bdc366ee19d1319d8646c58f8fc61fab789468` |
 | `app/src/test/java/com/mav/marquee/ui/home/RecoveryLoopTest.kt` | 1,958 | `842f23e12ae967b6697b1cb9de740278d88572c971e99ee5f962b2835af60d9b` |
 | `app/src/test/java/com/mav/marquee/ui/library/LibraryRecoveryTest.kt` | 4,240 | `7e495caa5d01eb197a27f06867cf40124975adcf3d5f70edf3243847493130ac` |

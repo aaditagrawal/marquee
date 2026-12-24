@@ -8,6 +8,7 @@ import coil3.ImageLoader
 import coil3.disk.DiskCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.CachePolicy
+import coil3.request.ErrorResult
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
@@ -16,7 +17,9 @@ import coil3.request.bitmapConfig
 import coil3.size.Precision
 import coil3.size.Scale
 import coil3.toBitmap
+import com.mav.marquee.data.ServerStatus
 import com.mav.marquee.data.Session
+import com.mav.marquee.data.isUnreachable
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -28,6 +31,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okio.Path.Companion.toOkioPath
 
 /**
@@ -144,11 +148,19 @@ object MarqueeImages {
             .allowHardware(hardware && opaque)
             .allowRgb565(opaque && !hardware)
             .build()
-        val res = loader.execute(req) as? SuccessResult ?: return null
+        val result = loader.execute(req)
+        // Nothing else may be asking the server while only artwork is loading, so an outage has to be reported here.
+        if (result is ErrorResult && !diskOnly && result.throwable.isUnreachable() && isOurServer(url)) ServerStatus.unreachable()
+        val res = result as? SuccessResult ?: return null
         val bmp = res.image.toBitmap()
         if (bmp.config != Bitmap.Config.HARDWARE) bmp.prepareToDraw()
         if (retain) memory.put(cacheKey, bmp)
         return bmp
+    }
+
+    private fun isOurServer(url: String): Boolean {
+        val target = url.toHttpUrlOrNull() ?: return false
+        return Session.isServerUrl("${Session.serverUrl}/".toHttpUrlOrNull(), target)
     }
 
     /**

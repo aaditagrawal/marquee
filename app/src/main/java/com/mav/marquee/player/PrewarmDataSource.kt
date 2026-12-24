@@ -6,6 +6,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TransferListener
+import com.mav.marquee.data.awaitRead
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -40,7 +41,7 @@ internal object PrewarmBytes {
             val range = runCatching {
                 Env.http.newBuilder().callTimeout(4, java.util.concurrent.TimeUnit.SECONDS).build().newCall(
                     Request.Builder().url(uri.toString()).header("Range", "bytes=$start-${end - 1}").build()
-                ).execute().use { response ->
+                ).awaitRead { response -> // Cancelling the prewarm also stops the transfer.
                     if (response.code != 206 || response.body?.contentLength() != end - start) null
                     else response.body?.bytes()?.let { Range(start, it) }
                 }

@@ -17,7 +17,16 @@ import java.util.concurrent.TimeUnit
  * Sign-in calls for one server, which need not be the one [Session] uses yet: a current session stays as it is,
  * and its token is never sent here, until [Session.login] stores the new one.
  */
-internal class ServerSignIn(val base: String, private val serverId: String?) {
+internal class ServerSignIn(
+    val base: String,
+    private val serverId: String?,
+    /** False when changing the address: a redirect could carry the password to a server nobody checked. */
+    private val followRedirects: Boolean = true,
+) {
+    private val client by lazy {
+        shared.newBuilder().followRedirects(followRedirects).followSslRedirects(followRedirects).build()
+    }
+
     /** Users visible on the login screen (may be empty if the server hides them). */
     suspend fun publicUsers(): List<UserDto> = call(request("/Users/Public"), ListSerializer(UserDto.serializer()))
 
@@ -62,6 +71,6 @@ internal class ServerSignIn(val base: String, private val serverId: String?) {
     }
 
     private companion object {
-        val client by lazy { Session.httpClient.newBuilder().apply { interceptors().clear() }.callTimeout(30, TimeUnit.SECONDS).build() }
+        val shared by lazy { Session.httpClient.newBuilder().apply { interceptors().clear() }.callTimeout(30, TimeUnit.SECONDS).build() }
     }
 }

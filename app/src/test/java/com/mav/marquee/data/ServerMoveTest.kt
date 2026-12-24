@@ -12,6 +12,7 @@ import okhttp3.mockwebserver.MockResponse
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -178,6 +179,22 @@ class ServerMoveTest {
         assertEquals(emptyList<String>(), other.withToken())
         assertEquals(listOf(other.url, OTHER_ID, NEW_TOKEN, "new-user"),
             listOf(Session.serverUrl, Session.serverId, Session.accessToken, Session.userId))
+    }
+
+    @Test fun signInAfterAnAddressChangeDoesNotFollowRedirects() {
+        val elsewhere = jellyfin(OTHER_ID); val redirecting = jellyfin(OTHER_ID)
+        redirecting.answer = { path -> MockResponse().setResponseCode(307).setHeader("Location", elsewhere.url + path) }
+        assertThrows(HttpException::class.java) {
+            runBlocking { ServerSignIn(redirecting.url, OTHER_ID, followRedirects = false).authenticateByName("name", "synthetic-password") }
+        }
+        assertEquals(emptyList<String>(), elsewhere.paths())
+    }
+
+    @Test fun picturesOfAnotherServerUnderTheCurrentAddressAreNotRequested() {
+        signedInAt("http://home.example")
+        val user = UserDto(id = "user", name = "Demo", primaryImageTag = "tag")
+        assertNull(com.mav.marquee.ui.login.avatar("http://home.example/other", user))
+        assertTrue(com.mav.marquee.ui.login.avatar("http://new.example", user)!!.startsWith("http://new.example/Users/user/"))
     }
 
     @Test fun settingAnotherServerDropsTheToken() {

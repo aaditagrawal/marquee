@@ -113,7 +113,7 @@ object JellyfinRepository {
             report(answered = false)
             throw SocketTimeoutException("No answer in $timeoutMs ms ${req.url.encodedPath}")
         }
-        report(answered = true)
+        report(answered = !isServerAway(answer.code))
         if (answer.code !in 200..299) throw HttpException(answer.code, "HTTP ${answer.code} ${req.url.encodedPath}")
         return answer
     }

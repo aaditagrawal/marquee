@@ -113,6 +113,12 @@ class ArtworkRecoveryTest {
         compose.runOnIdle { card.release() }
     }
 
+    @Test fun anOutageSeenOnlyByArtworkIsReported() {
+        server.close()
+        Assert.assertNull(kotlinx.coroutines.runBlocking { MarqueeImages.load(url) })
+        Assert.assertTrue(ServerStatus.isDown)
+    }
+
     @Test fun recycledFailedCardStopsRetrying() {
         lateinit var holder: FrameLayout
         lateinit var card: NativeCardView

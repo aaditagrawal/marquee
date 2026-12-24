@@ -319,6 +319,8 @@ class PlayerActivity : ComponentActivity() {
         loadingItemId = itemId
         extrasItemId = null
         pendingStart = StartPoint(startMs, hints.audio, hints.subtitle)
+        // So Play and Pause already act on this start while its details are loading.
+        if (player.playbackState == Player.STATE_IDLE) player.playWhenReady = play
         playIntent = play
         droppedSubtitle = null
         warmStream = null
@@ -355,7 +357,7 @@ class PlayerActivity : ComponentActivity() {
                 bindTitles(it)
                 segments = emptyList(); skippedSegments.clear(); nextEpisode = null; upNextDismissed = false
                 hideUpNext()
-                startStream(startMs, hints.audio, hints.subtitle, play)
+                startStream(startMs, hints.audio, hints.subtitle, playIntent)
             } catch (e: Exception) {
                 if (e is CancellationException && !isActive) throw e
                 startFailed(e, "Couldn't start the stream")
@@ -760,7 +762,7 @@ class PlayerActivity : ComponentActivity() {
         player.setMediaItems(items, 0, 0)
         pendingStart = null
         player.prepare()
-        player.playWhenReady = true
+        player.playWhenReady = playIntent
     }
 
     private fun bindMusic(index: Int) {
@@ -1244,6 +1246,7 @@ class PlayerActivity : ComponentActivity() {
                 code == KeyEvent.KEYCODE_MEDIA_PLAY || code == KeyEvent.KEYCODE_MEDIA_PAUSE)) {
             if (e.repeatCount == 0) {
                 val feedback: (Boolean) -> Unit = { playing ->
+                    playIntent = playing
                     osd.showPlaying(playing)
                     if (sheet.visibility == View.VISIBLE || upNext.visibility == View.VISIBLE)
                         showBanner(if (playing) "Playing" else "Paused", 1500)
@@ -1467,7 +1470,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun togglePlay() {
-        PlayerTransport.toggle(player, osd::showPlaying)
+        PlayerTransport.toggle(player) { playing -> playIntent = playing; osd.showPlaying(playing) }
     }
 
     // ========================================================================================

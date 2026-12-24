@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mav.marquee.BuildConfig
 import com.mav.marquee.data.*
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import com.mav.marquee.ui.components.*
 import com.mav.marquee.ui.library.kit.*
 import com.mav.marquee.ui.nav.*
@@ -80,7 +81,7 @@ fun LoginScreen(onCancel: (() -> Unit)? = null, onChanged: suspend () -> Unit = 
                         is ServerMove.Result.SignIn -> { notice = result.reason; result.base to result.info }
                     }
                 info = publicInfo; address = base
-                val server = ServerSignIn(base, publicInfo.id)
+                val server = ServerSignIn(base, publicInfo.id, followRedirects = onCancel == null)
                 signIn = server
                 coroutineScope {
                     val us = async { server.publicUsers() }
@@ -221,5 +222,7 @@ fun LoginScreen(onCancel: (() -> Unit)? = null, onChanged: suspend () -> Unit = 
 }
 
 /** [ImageUrls] builds on the session's address, which is not [base] while a change of server is unconfirmed. */
-private fun avatar(base: String?, user: UserDto): String? =
+internal fun avatar(base: String?, user: UserDto): String? =
     ImageUrls.user(user.id, user.primaryImageTag, 192)?.let { if (base == null) it else base + it.removePrefix(Session.serverUrl) }
+        // The image loader adds the saved token to addresses under the current server, and this may be another one.
+        ?.takeUnless { url -> Session.isLoggedIn && url.toHttpUrlOrNull()?.let { Session.isServerUrl("${Session.serverUrl}/".toHttpUrlOrNull(), it) } == true }

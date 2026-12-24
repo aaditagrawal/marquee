@@ -12,6 +12,10 @@ import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import java.io.IOException
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -57,7 +61,16 @@ internal suspend fun <T> Call.awaitRead(read: (Response) -> T): T = suspendCance
  * Jellyfin itself also answers while starting). Worth another try, unlike a refused request.
  */
 internal fun Throwable.isConnectivityFailure(): Boolean =
-    this is IOException && (this !is HttpException || code in 502..504)
+    this is IOException && (this !is HttpException || isServerAway(code))
+
+/** Answers that come from a proxy without its server, or from a server that is still starting. */
+internal fun isServerAway(code: Int): Boolean = code in 502..504
+
+/** Unambiguous: no connection could be opened. A slow answer does not count. */
+internal fun Throwable.isUnreachable(): Boolean = generateSequence(this) { it.cause }.take(8).any {
+    it is ConnectException || it is NoRouteToHostException || it is UnknownHostException ||
+        it is SocketTimeoutException && it.message.orEmpty().contains("connect", ignoreCase = true)
+}
 
 internal fun url(base: String, path: String, build: HttpUrl.Builder.() -> Unit = {}): HttpUrl =
     "$base$path".toHttpUrl().newBuilder().apply(build).build()

@@ -52,6 +52,20 @@ class HomeRepositoryTest {
         assertEquals("film7", saved.row("recent")!!.items.first().id)
     }
 
+    @Test fun aStartingServerCountsAsAwayAndARefusalDoesNot() {
+        server.failing = setOf("/System/Info/Public")
+        fun ask() = runBlocking { runCatching { JellyfinRepository.publicInfo() } }
+        ask()
+        assertFalse(ServerStatus.isDown)
+        server.failingCode = 503
+        ask()
+        assertTrue(ServerStatus.isDown)
+        val recoveries = ServerStatus.recovered.value
+        server.failing = emptySet()
+        assertTrue(ask().isSuccess)
+        assertEquals(recoveries + 1, ServerStatus.recovered.value)
+    }
+
     @Test fun emptyAnswerRemovesTheRow() {
         fetch()
         server.resume = emptyList()

@@ -340,6 +340,7 @@ class HomeNavigationTest {
         repeat(4) { dispatch(KeyEvent.KEYCODE_DPAD_RIGHT); settle() }
         val selected = requireNotNull(focused())
         val before = focusedCard()
+        val place = before.boundsInRoot // The node reports its current position, so keep the old one.
         val row = snapshot.rows[1]
         val added = row.items.first().copy(id = "added", name = "Added")
         val shelf = snapshot.rows.first().copy(key = "new-shelf", title = "New shelf")
@@ -352,7 +353,7 @@ class HomeNavigationTest {
         assertEquals(selected, focused())
         val after = focusedCard()
         assertEquals("the focused node was not replaced", before.id, after.id)
-        assertEquals(before.boundsInRoot, after.boundsInRoot)
+        assertEquals(place, after.boundsInRoot)
         assertEquals(2, HomeController.column.firstVisibleItemIndex)
         dispatch(KeyEvent.KEYCODE_DPAD_LEFT)
         compose.mainClock.advanceTimeByFrame(); compose.waitForIdle()

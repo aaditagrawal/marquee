@@ -51,7 +51,7 @@ class PlayerRecoveryTest {
                 "getCurrentPosition" -> 42_000L
                 "getDuration" -> 3_600_000L
                 "getBufferedPosition" -> 42_000L
-                "stop", "prepare" -> { calls += method.name; Unit }
+                "stop", "prepare", "play", "pause" -> { calls += method.name; Unit }
                 "setPlayWhenReady" -> { calls += "playWhenReady=${args!![0]}"; Unit }
                 else -> throw AssertionError("Unexpected player call ${method.name}")
             }
@@ -136,6 +136,14 @@ class PlayerRecoveryTest {
         assertFalse(get<Boolean>("playIntent"))
         assertFalse("an outage does not use up the repeat", get<Boolean>("retriedSameLevel"))
         assertFalse(get<Boolean>("recovering"))
+    }
+
+    @Test fun pauseCountsBeforeThePlayerHasAnythingToPause() = withPlayer {
+        // Playback is wanted but still loading, so the player itself is paused and reports no change.
+        player.playing = false
+        val key = android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_MEDIA_PAUSE)
+        PlayerActivity::class.java.getDeclaredMethod("handleKey", android.view.KeyEvent::class.java).apply { isAccessible = true }.invoke(activity, key)
+        assertFalse(get<Boolean>("playIntent"))
     }
 
     @Test fun brokenStreamOnAHealthyServerRepeatsOnceThenStepsDown() = withPlayer {

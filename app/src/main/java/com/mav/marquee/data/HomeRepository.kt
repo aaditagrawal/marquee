@@ -29,8 +29,11 @@ object HomeRepository {
     @Volatile private var persisted: HomeSnapshot? = null
     private val diskLock = Any()
 
-    /** [failure] is set when a shelf could not be refreshed and still shows its previous contents. */
-    class Refresh(val snapshot: HomeSnapshot, val failure: Throwable?)
+    /**
+     * [failure] is set when a shelf could not be refreshed and still shows its previous contents.
+     * [tailFailure] is the same for the two optional shelves at the bottom, which is not worth a message.
+     */
+    class Refresh(val snapshot: HomeSnapshot, val failure: Throwable?, val tailFailure: Throwable? = null)
 
     private fun file(ctx: Context) = File(ctx.filesDir, FILE)
     private fun HomeSnapshot.isCurrentAccount() = userId == Session.userId && serverUrl == Session.serverUrl
@@ -137,8 +140,10 @@ object HomeRepository {
         if (previous == null) download?.exceptionOrNull()?.let { throw it }
         for (item in finishedD.await()) item.userData?.let { watched[item.id] = it }
         val catalogRows = download?.getOrNull() ?: withUserData(savedCatalog, watched)
-        val because = becauseD.await().getOrElse { saved("because") }
-        val collections = collectionsD.await().getOrElse { saved("collections") }
+        val becauseResult = becauseD.await()
+        val collectionsResult = collectionsD.await()
+        val because = becauseResult.getOrElse { saved("because") }
+        val collections = collectionsResult.getOrElse { saved("collections") }
 
         val before = memory
         val snapshot = commit(savedViews, lead + catalogRows + listOfNotNull(because, collections))
@@ -147,7 +152,8 @@ object HomeRepository {
             val saved = persist(ctx, snapshot)
             if (download?.isSuccess == true) CatalogRepository.remember(ctx, stamp.getOrDefault(""), saved)
         }
-        Refresh(snapshot, listOf(resume, nextUp, views, stamp, download).firstNotNullOfOrNull { it?.exceptionOrNull() })
+        Refresh(snapshot, listOf(resume, nextUp, views, stamp, download).firstNotNullOfOrNull { it?.exceptionOrNull() },
+            listOf(becauseResult, collectionsResult).firstNotNullOfOrNull { it.exceptionOrNull() })
     }
 
     private suspend fun <T> attempt(block: suspend () -> T): Result<T> =

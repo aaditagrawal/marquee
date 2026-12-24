@@ -7,8 +7,6 @@ import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.mediacodec.MediaCodecRenderer
 import java.io.EOFException
 import java.io.IOException
-import java.net.ConnectException
-import java.net.NoRouteToHostException
 import java.net.ProtocolException
 import java.net.SocketException
 import java.net.SocketTimeoutException
@@ -61,12 +59,6 @@ internal object ConnectionRecovery {
     /** A failed stream negotiation that never got an HTTP answer. */
     fun isConnectionFailure(error: Throwable): Boolean = error is TimeoutCancellationException ||
         error is IOException && causes(error).none { it is JfHttpException }
-
-    /** Unambiguous: no connection could be opened. A slow answer does not count. */
-    fun isUnreachable(error: Throwable): Boolean = causes(error).any {
-        it is ConnectException || it is NoRouteToHostException || it is UnknownHostException ||
-            it is SocketTimeoutException && it.message.orEmpty().contains("connect", ignoreCase = true)
-    }
 
     /** [retriedSameLevel] limits a stream that keeps breaking on a healthy server to one repeat. */
     fun step(reachable: Boolean, stall: Boolean, retriedSameLevel: Boolean): Step = when {

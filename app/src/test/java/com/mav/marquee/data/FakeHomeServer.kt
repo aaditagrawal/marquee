@@ -18,8 +18,9 @@ internal class FakeHomeServer : AutoCloseable {
     @Volatile var resume = (1..5).map { episode("resume$it") }
     @Volatile var nextUp = (1..5).map { episode("next$it") }
     @Volatile var collections = (1..5).map { Item(id = "set$it", name = "Set $it", type = "BoxSet") }
-    /** Request names that answer HTTP 500. */
+    /** Request names that answer HTTP [failingCode]. */
     @Volatile var failing = emptySet<String>()
+    @Volatile var failingCode = 500
     /** Connections close without an answer. */
     @Volatile var down = false
     /** Requests are accepted and never answered. */
@@ -43,7 +44,7 @@ internal class FakeHomeServer : AutoCloseable {
                 requests += name
                 if (down) return MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
                 if (hanging) return MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE)
-                if (name in failing) return MockResponse().setResponseCode(500)
+                if (name in failing) return MockResponse().setResponseCode(failingCode)
                 val items = when (name) {
                     "/UserViews" -> listOf(Item(id = "movies", name = "Movies", type = "CollectionFolder", collectionType = "movies"))
                     "/UserItems/Resume" -> resume

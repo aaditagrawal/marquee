@@ -13,6 +13,7 @@ import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import kotlinx.coroutines.runBlocking
+import com.mav.marquee.data.isUnreachable
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -56,10 +57,10 @@ class ConnectionRecoveryTest {
         assertTrue(ConnectionRecovery.isConnectionFailure(ConnectException("refused")))
         assertFalse(ConnectionRecovery.isConnectionFailure(JfHttpException(500, "HTTP 500")))
         assertFalse(ConnectionRecovery.isConnectionFailure(IllegalStateException("Server refused playback")))
-        assertTrue(ConnectionRecovery.isUnreachable(IOException(UnknownHostException("server"))))
-        assertTrue(ConnectionRecovery.isUnreachable(SocketTimeoutException("failed to connect to server")))
-        assertFalse(ConnectionRecovery.isUnreachable(SocketTimeoutException("timeout")))
-        assertFalse(ConnectionRecovery.isUnreachable(JfHttpException(500, "HTTP 500")))
+        assertTrue(IOException(UnknownHostException("server")).isUnreachable())
+        assertTrue(SocketTimeoutException("failed to connect to server").isUnreachable())
+        assertFalse(SocketTimeoutException("timeout").isUnreachable())
+        assertFalse(JfHttpException(500, "HTTP 500").isUnreachable())
     }
 
     @Test fun stallStepsDownOnlyWhileTheServerAnswers() {

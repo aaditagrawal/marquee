@@ -188,12 +188,14 @@ internal class DetailModel(val requestedId: String, private val prefetchEnabled:
     }
 
     private suspend fun loadEpisodes(season: Item, quiet: Boolean = false) {
-        if (episodes.containsKey(season.id)) { episodesError = null; return }
+        // The viewer may have moved to another season meanwhile; the message belongs to the one on screen.
+        fun report(message: String?) { if (currentSeason?.id == season.id) episodesError = message }
+        if (episodes.containsKey(season.id)) { report(null); return }
         val sid = item?.id ?: return
-        if (!quiet) episodesError = null
-        try { episodes[season.id] = JellyfinRepository.episodes(sid, season.id); episodesError = null }
+        if (!quiet) report(null)
+        try { episodes[season.id] = JellyfinRepository.episodes(sid, season.id); report(null) }
         catch (e: kotlinx.coroutines.CancellationException) { throw e }
-        catch (_: Exception) { episodesError = "Episodes couldn't reach the server. Retry to load this season." }
+        catch (_: Exception) { report("Episodes couldn't reach the server. Retry to load this season.") }
     }
 
     /** The page loaded but this season's episodes did not. */
