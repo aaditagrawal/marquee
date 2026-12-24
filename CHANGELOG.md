@@ -69,6 +69,10 @@ host-side tests.
 
 ### Fixed
 
+- **Tall videos are scaled to fit the decoder.** Jellyfin ignores a maximum
+  height on its own, so a 2160x3840 video was re-encoded at full size and the TV
+  rejected it. Marquee now asks for an exact size when the source is over the
+  HEVC limit. **Untested on device**.
 - **No silent downgrade to `http://` after a certificate failure.** For an
   address typed without a scheme, the private build tried `http://` after any
   `https://` failure, including an untrusted certificate. The `http://` candidate

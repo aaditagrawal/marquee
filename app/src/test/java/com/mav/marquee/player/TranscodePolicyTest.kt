@@ -84,4 +84,19 @@ class TranscodePolicyTest {
         assertEquals("hevc", StreamResolver.profileFor(video(8), 0, DeviceProfile.Mode.Hevc).arr("TranscodingProfiles").objs().first().str("VideoCodec"))
     }
 
+    @Test fun tallVideoIsScaledToTheHevcDecoderLimit() {
+        val tall = buildJsonObject { put("Codec", "h264"); put("Width", 2160); put("Height", 3840); put("Level", 51); put("Profile", "High") }
+        val server = Uri.parse("http://server/master.m3u8?VideoCodec=hevc&AudioCodec=aac")
+        val url = Uri.parse(StreamResolver.transcodeUrl(server, tall, false, 0))
+        assertEquals("hevc", url.getQueryParameter("VideoCodec"))
+        for (key in listOf("Width", "MaxWidth")) assertEquals("1216", url.getQueryParameter(key))
+        for (key in listOf("Height", "MaxHeight")) assertEquals("2176", url.getQueryParameter(key))
+    }
+
+    @Test fun hevcSizeOnlyAppliesWhenTheSourceExceedsTheLimit() {
+        assertNull(TranscodePolicy.hevcSize(3840, 2160, 4096, 2176))
+        assertNull(TranscodePolicy.hevcSize(1080, 1920, 4096, 2176))
+        assertNull(TranscodePolicy.hevcSize(0, 0, 4096, 2176))
+        assertEquals(4096 to 2048, TranscodePolicy.hevcSize(8192, 4096, 4096, 2176))
+    }
 }
