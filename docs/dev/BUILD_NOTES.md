@@ -134,6 +134,18 @@ required `android.hardware.screen.landscape` (from `screenOrientation="landscape
   - Never publish a versionCode lower than one already distributed under the same key.
 - Debug builds use `com.mav.marquee.debug` and install alongside release.
 
+## Ahead-of-time compilation
+
+- `tools/install-apk.sh` compiles the installed app with `speed` unless given `--no-compile`. On an early
+  build the reference TV reached Home in 1781 ms (`verify`), 1700 ms (`speed-profile`) and 1015 ms
+  (`speed`), median of four each ([benchmarks](../benchmarks/README.md#startup)).
+- Installs without that step rely on `app/src/main/baseline-prof.txt`, merged with the profiles in the
+  Compose and Coil AARs. OkHttp, Okio, kotlinx.serialization and kotlinx.coroutines are plain jars without
+  one, so the file lists the parts Home uses at startup. **Unmeasured:** the rules were chosen by reading
+  the code and only their syntax and matches were checked (`profgen validate` / `expandWildcards`).
+- Rules use source names. With R8 on, AGP expands the wildcards against the unshrunk classes, and R8 writes
+  the packaged profile with its own names, without the methods it removed.
+
 ## Release shrinking and logging
 
 - R8 minify + resource shrinking stay on for release (and `profile`).

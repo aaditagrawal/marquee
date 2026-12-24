@@ -37,6 +37,7 @@ images to `app/build/outputs/roborazzi/`.
 | Playback policy | `player/StreamResolverTest`, `TranscodePolicyTest`, `AudioSelectionTest`, `SegmentPolicyTest`, `Playback*Test`, `Speculative*Test`, `BufferedLiveStreamTest`, `PlayerLifecycleTest` | PlaybackInfo → stream URL decisions (direct play, remux, HDR/Dolby Vision handling, token stripping), audio track choice, intro/credits segments, report payloads, speculative prefetch |
 | Catalog | `data/CatalogIndexTest` | origin/genre shelf classification and stable row keys |
 | Server address and security | `data/ServerAddressTest`, `data/ServerProbeTest`, `data/AuthOriginTest` | address canonicalisation and candidate order; the https → http rule against local sockets (plain-HTTP port falls back, trusted TLS stays on https, self-signed or mismatched certificates stop without an http attempt, explicit `http://` used as typed); the `Authorization` header only for the configured origin |
+| Changing the server address | `data/ServerMoveTest`, `login/ServerChangeScreenTest` | same server Id switches and keeps the session; a different or unknown Id, a redirect or a rejected token does not, and only a matching server ever receives the token (checked on the requests local servers record); failures keep the old address; the Settings row, Back and Cancel by D-pad |
 
 ## Fixtures
 

@@ -12,11 +12,28 @@ This page covers the APIs in `com.mav.marquee.data`, `.image`, `.ui.nav` and
 | `userId`, `userName` | The signed-in user. |
 | `deviceId` | A stable random per-install ID, sent in the `Authorization` header. |
 | `isLoggedIn` | True when the server URL, token and user are all set. |
+| `serverId` | The server's public Id, or empty while unknown. Stored at sign-in; older sessions learn it from the `ServerId` in Home's `/Users/Me` answer. |
 | `httpClient` | The shared OkHttp client (keep-alive pool). It adds the MediaBrowser `Authorization` header to every request whose URL starts with `serverUrl` and has no header yet. |
 | `authorizationHeader()` | `MediaBrowser Client="Marquee", Device=…, DeviceId=…, Version=…, Token=…` |
-| `init(context)`, `setServer(url)`, `login(url, token, userId, name)`, `logout()` | Persistence is described in [../../PRIVACY.md](../../PRIVACY.md). |
+| `init(context)`, `setServer(url, id?)`, `login(url, token, userId, name, id?)`, `logout()` | `setServer` drops the token when the address changes. Persistence is described in [../../PRIVACY.md](../../PRIVACY.md). |
 
 `Session.init` runs in `MarqueeApplication.onCreate`, before any Activity starts.
+
+### Changing the address (`data.ServerMove`, `data.ServerSignIn`)
+
+`ServerMove.move(address)` backs Settings → *Change server address*. It resolves
+the address like the sign-in screen, compares public server Ids, and returns:
+
+- `Moved`: same Id, and the new address accepted the token. The session now uses
+  the new address. The caller drops cached screens and opens Home.
+- `SignIn(base, info, reason)`: another server, no known Id, or a rejected token.
+  The user signs in through `ServerSignIn`.
+- `Unchanged`: the address is already in use.
+
+Only `Moved` changes the session. The token is sent only after the Ids match.
+Redirects are not followed, and leaving `https://` requires typing `http://`.
+`ServerSignIn(base, id)` makes the sign-in calls against an address that need not
+be the session's, always without the current token.
 
 ## JellyfinRepository (`data.JellyfinRepository`, object)
 

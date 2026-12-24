@@ -3,15 +3,19 @@
 # Install a Marquee APK on one explicitly chosen Android device over ADB and verify the installed bytes.
 #
 # Usage:
-#   tools/install-apk.sh --serial <adb-serial> --apk <path/to/app.apk> [--compile-speed] [--launch]
+#   tools/install-apk.sh --serial <adb-serial> --apk <path/to/app.apk> [--no-compile] [--launch]
 #
 #   --serial         Required. The device as listed by `adb devices` (USB serial or host:port).
 #                    The script never guesses a device and never acts on more than one.
 #   --apk            Required. The APK to install (signed; Android refuses unsigned APKs).
-#   --compile-speed  Optional. After installing, ask ART to compile the app fully ahead of time
-#                    (`cmd package compile -m speed -f`). Uses CPU on the device for a while.
-#                    Do not run it while something is playing.
+#   --no-compile     Optional. Skip the compilation described below.
+#   --compile-speed  Optional. Compilation is the default; with this flag, a failed one is an error
+#                    instead of a warning.
 #   --launch         Optional. Start Marquee after installing.
+#
+# After installing, the script asks ART to compile the app fully ahead of time
+# (`cmd package compile -m speed -f`), which made cold starts faster on the reference TV. It uses CPU on
+# the device for a while: do not install while something is playing, or pass --no-compile.
 #
 # The script prints the device's manufacturer, model, Android version and ABI list, refuses to install
 # an APK whose native libraries do not match the device's ABIs, installs with `adb install -r`,
@@ -19,14 +23,15 @@
 # It changes no device settings, does not uninstall anything, and does not restart the ADB server.
 set -euo pipefail
 
-usage() { sed -n '3,14p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-2}"; }
+usage() { sed -n '3,18p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-2}"; }
 
-serial="" apk="" compile=false launch=false
+serial="" apk="" compile=default launch=false
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --serial) [[ $# -ge 2 ]] || usage; serial=$2; shift 2 ;;
     --apk) [[ $# -ge 2 ]] || usage; apk=$2; shift 2 ;;
-    --compile-speed) compile=true; shift ;;
+    --compile-speed) compile=required; shift ;;
+    --no-compile) compile=no; shift ;;
     --launch) launch=true; shift ;;
     -h|--help) usage 0 ;;
     *) echo "Unknown argument: $1" >&2; usage ;;
@@ -84,11 +89,14 @@ if "${adb_dev[@]}" shell dumpsys package "$pkg" | grep -q 'flags=.*DEBUGGABLE'; 
   echo "Note: $pkg is a debuggable build. Use a release build for any performance comparison."
 fi
 
-if $compile; then
-  echo "Compiling $pkg ahead of time (speed)…"
-  result=$("${adb_dev[@]}" shell cmd package compile -m speed -f "$pkg" | tr -d '\r')
+if [[ $compile != no ]]; then
+  echo "Compiling $pkg ahead of time (speed); --no-compile skips this…"
+  result=$("${adb_dev[@]}" shell cmd package compile -m speed -f "$pkg" 2>&1 | tr -d '\r' || true)
   echo "$result"
-  [[ "$result" == *Success* ]] || { echo "Compilation did not report success." >&2; exit 1; }
+  if [[ "$result" != *Success* ]]; then
+    echo "Compilation did not report success. The app is installed and works, but may start more slowly." >&2
+    [[ $compile != required ]] || exit 1
+  fi
 fi
 
 if $launch; then

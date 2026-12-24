@@ -30,10 +30,16 @@ import kotlinx.coroutines.*
 
 private enum class LoginStep { Server, Users, Password, QuickConnect }
 
-/** Server -> visible profiles or hidden username -> password / cancellable Quick Connect. No password is persisted. */
+/**
+ * Server -> visible profiles or hidden username -> password / cancellable Quick Connect. No password is persisted.
+ *
+ * With [onCancel], Settings is changing the server address of a signed-in session ([ServerMove]): the same server
+ * keeps the session and skips sign-in; any other needs a new one. The current session stays untouched until then.
+ * [onChanged] drops the old address's in-memory state just before Home opens.
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun LoginScreen() {
+fun LoginScreen(onCancel: (() -> Unit)? = null, onChanged: suspend () -> Unit = {}) {
     val ctx = LocalContext.current
     val nav = LocalNavigator.current
     val scope = rememberCoroutineScope()
@@ -43,6 +49,8 @@ fun LoginScreen() {
     var address by remember { mutableStateOf(Session.serverUrl) }
     var step by remember { mutableStateOf(LoginStep.Server) }
     var info by remember { mutableStateOf<PublicSystemInfo?>(null) }
+    var signIn by remember { mutableStateOf<ServerSignIn?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
     var users by remember { mutableStateOf<List<UserDto>>(emptyList()) }
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -55,21 +63,28 @@ fun LoginScreen() {
     val initialFocus = remember { FocusRequester() }
     val confirmFocus = remember { FocusRequester() }
 
-    fun finish() { password = ""; keyboard?.hide(); nav.reset(Route.Home) }
+    // Not cancellable: the new session is already saved, so leaving halfway must not keep the old one's state.
+    suspend fun finish() = withContext(NonCancellable) { onChanged(); password = ""; keyboard?.hide(); nav.reset(Route.Home) }
     fun connect() {
         if (busy) return
-        busy = true; error = null; keyboard?.hide()
+        busy = true; error = null; notice = null; keyboard?.hide()
         scope.launch {
             try {
                 testPolicy.before("login")
                 // No scheme typed: https:// first; http:// only if https is unreachable, never after an untrusted
                 // certificate (see ServerProbe). Rejects user:password@ addresses.
-                val (base, publicInfo) = ServerProbe.resolve(address)
-                info = publicInfo
-                Session.setServer(base); address = base
+                val (base, publicInfo) = if (onCancel == null) ServerProbe.resolve(address).also { (url, found) -> Session.setServer(url, found.id) }
+                    else when (val result = ServerMove.move(address)) {
+                        ServerMove.Result.Moved -> { finish(); return@launch }
+                        ServerMove.Result.Unchanged -> { onCancel(); return@launch }
+                        is ServerMove.Result.SignIn -> { notice = result.reason; result.base to result.info }
+                    }
+                info = publicInfo; address = base
+                val server = ServerSignIn(base, publicInfo.id)
+                signIn = server
                 coroutineScope {
-                    val us = async { JellyfinRepository.publicUsers() }
-                    val enabled = async { JellyfinRepository.quickConnectEnabled() }
+                    val us = async { server.publicUsers() }
+                    val enabled = async { server.quickConnectEnabled() }
                     users = us.await(); qcEnabled = enabled.await()
                 }
                 step = LoginStep.Users
@@ -78,11 +93,12 @@ fun LoginScreen() {
             finally { busy = false }
         }
     }
-    fun signIn() {
-        if (busy || username.isBlank()) return
+    fun submit() {
+        val server = signIn
+        if (busy || username.isBlank() || server == null) return
         busy = true; error = null; keyboard?.hide()
         scope.launch {
-            try { testPolicy.before("signin"); JellyfinRepository.authenticateByName(username.trim(), password); finish() }
+            try { testPolicy.before("signin"); server.authenticateByName(username.trim(), password); finish() }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) { error = if (e is HttpException && e.code == 401) "Username or password wasn't accepted." else "Sign-in failed. Try again." }
             finally { busy = false }
@@ -90,27 +106,29 @@ fun LoginScreen() {
     }
     fun choose(user: UserDto) {
         selectedUser = user; username = user.name; password = ""; error = null
-        if (user.hasPassword) step = LoginStep.Password else { step = LoginStep.Password; signIn() }
+        if (user.hasPassword) step = LoginStep.Password else { step = LoginStep.Password; submit() }
     }
-    BackHandler(step != LoginStep.Server) {
+    BackHandler(onCancel != null || step != LoginStep.Server) {
         keyboard?.hide(); password = ""; error = null
+        if (step == LoginStep.Server) { onCancel?.invoke(); return@BackHandler }
         step = if (step == LoginStep.Password || step == LoginStep.QuickConnect) LoginStep.Users else LoginStep.Server
     }
     LaunchedEffect(step) {
         runCatching { initialFocus.requestFocus() }
     }
     LaunchedEffect(step, qcGeneration) {
-        if (step != LoginStep.QuickConnect) return@LaunchedEffect
+        val server = signIn
+        if (step != LoginStep.QuickConnect || server == null) return@LaunchedEffect
         qcCode = null; error = null
         try {
             testPolicy.before("quickconnect")
-            val qc = JellyfinRepository.quickConnectInitiate()
+            val qc = server.quickConnectInitiate()
             qcCode = qc.code
             val start = android.os.SystemClock.elapsedRealtime()
             while (android.os.SystemClock.elapsedRealtime() - start < 9 * 60_000) {
                 delay(1500)
-                if (JellyfinRepository.quickConnectState(qc.secret).authenticated) {
-                    JellyfinRepository.quickConnectAuthenticate(qc.secret)
+                if (server.quickConnectState(qc.secret).authenticated) {
+                    server.quickConnectAuthenticate(qc.secret)
                     finish(); return@LaunchedEffect
                 }
             }
@@ -144,20 +162,25 @@ fun LoginScreen() {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 when (step) {
                     LoginStep.Server -> {
-                        KText("Connect to Jellyfin", MarqueeType.Headline)
-                        KText("Enter your server’s address, like jellyfin.local:8096 or https://media.example.com.", MarqueeType.Body, color = MarqueeColors.TextSecondary, maxLines = 2)
+                        KText(if (onCancel == null) "Connect to Jellyfin" else "Change server address", MarqueeType.Headline)
+                        KText(if (onCancel == null) "Enter your server’s address, like jellyfin.local:8096 or https://media.example.com."
+                            else "Enter your server’s new address. If it’s the same server, you stay signed in.", MarqueeType.Body, color = MarqueeColors.TextSecondary, maxLines = 2)
                         TvField(address, { address = it }, "Server address", Modifier, onDone = { keyboard?.hide(); confirmFocus.requestFocus(); connect() })
-                        TvButton(if (busy) "Connecting…" else if (error != null) "Retry" else "Connect", { connect() }, Modifier.focusRequester(initialFocus).focusRequester(confirmFocus), primary = true, busy = busy)
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            TvButton(if (busy) "Connecting…" else if (error != null) "Retry" else "Connect", { connect() }, Modifier.focusRequester(initialFocus).focusRequester(confirmFocus), primary = true, busy = busy)
+                            if (onCancel != null) PillButton("Cancel", { keyboard?.hide(); onCancel() })
+                        }
                     }
                     LoginStep.Users -> {
                         KText("Who’s watching?", MarqueeType.Headline)
+                        notice?.let { KText(it, MarqueeType.Body, color = MarqueeColors.TextSecondary, maxLines = 3) }
                         if (users.isNotEmpty()) {
                             val profiles = androidx.compose.foundation.lazy.rememberLazyListState()
                             val profileScroll = remember { ScreenScroll() }
                             CompositionLocalProvider(LocalBringIntoViewSpec provides InstantBringIntoView) {
                                 LazyRow(state = profiles, horizontalArrangement = Arrangement.spacedBy(MarqueeDims.CardGap), contentPadding = PaddingValues(horizontal = 2.dp, vertical = 8.dp)) {
                                     itemsIndexed(users, key = { _, u -> u.id }, contentType = { _, _ -> "profile" }) { index, u ->
-                                        PersonCard(u.name, null, ImageUrls.user(u.id, u.primaryImageTag, 192), null, { choose(u) }, Modifier.onFocusChanged { if (it.hasFocus) profileScroll.row(scope, profiles, index) }, size = 96.dp)
+                                        PersonCard(u.name, null, avatar(signIn?.base, u), null, { choose(u) }, Modifier.onFocusChanged { if (it.hasFocus) profileScroll.row(scope, profiles, index) }, size = 96.dp)
                                     }
                                 }
                             }
@@ -171,8 +194,8 @@ fun LoginScreen() {
                         KText(selectedUser?.name?.let { "Welcome, $it" } ?: "Sign in", MarqueeType.Headline, maxLines = 1)
                         if (selectedUser == null) TvField(username, { username = it }, "Username", Modifier, onDone = { keyboard?.hide(); confirmFocus.requestFocus() })
                         TvField(password, { password = it }, "Password", Modifier, password = true,
-                            onDone = { keyboard?.hide(); confirmFocus.requestFocus(); signIn() })
-                        TvButton(if (busy) "Signing in…" else "Sign in", { signIn() }, Modifier.focusRequester(initialFocus).focusRequester(confirmFocus), primary = true, busy = busy)
+                            onDone = { keyboard?.hide(); confirmFocus.requestFocus(); submit() })
+                        TvButton(if (busy) "Signing in…" else "Sign in", { submit() }, Modifier.focusRequester(initialFocus).focusRequester(confirmFocus), primary = true, busy = busy)
                         Chip("Choose another user", { password = ""; step = LoginStep.Users; error = null })
                     }
                     LoginStep.QuickConnect -> {
@@ -196,3 +219,7 @@ fun LoginScreen() {
         }
     }
 }
+
+/** [ImageUrls] builds on the session's address, which is not [base] while a change of server is unconfirmed. */
+private fun avatar(base: String?, user: UserDto): String? =
+    ImageUrls.user(user.id, user.primaryImageTag, 192)?.let { if (base == null) it else base + it.removePrefix(Session.serverUrl) }
