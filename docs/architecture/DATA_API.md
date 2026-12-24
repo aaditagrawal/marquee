@@ -63,17 +63,26 @@ results carry BlurHashes in `Item.imageBlurHashes`.
 
 ### Home and catalogue
 
-- `HomeRepository`: `cached(ctx)` returns the disk snapshot; `fetch(ctx)` loads
-  Continue Watching, Next Up and Latest per library in parallel, and persists
-  the result. A lean first-screen snapshot is stored separately, so startup can
-  draw without parsing everything.
+- `HomeRepository`: `cached(ctx)` returns the disk snapshot; `fetch(ctx, publish)`
+  refreshes every shelf in parallel and persists the result. `publish` receives
+  Continue Watching and Next Up before the catalogue is ready. A shelf whose
+  request failed keeps its saved contents; only an empty answer removes it.
+  Unchanged content comes back as the same instances. A lean first-screen
+  snapshot is stored separately, so startup can draw without parsing everything.
+- `ServerStatus`: every JSON call and player probe reports whether the server
+  answered. Screens that failed to load observe `recovered` and try again.
+  `HomeController.keepConnected` runs the retry loop (2, 5, 15, then every 30 s,
+  and at once when the network returns) while the app is in front.
 - `CatalogIndex.classify/rows` are pure functions that are safe to call on a
   worker thread. They build origin and language shelves (for example "Korean
   Shows & Movies", "Hindi & Indian Cinema", "British", "Japanese & Anime") and
   genre shelves from audio languages, original-title script, production
   locations and studios. Rows with fewer than five items are hidden.
 - `CatalogRepository` persists the complete index for each account
-  (server + user), with lazily loaded first-episode audio hints.
+  (server + user), with lazily loaded first-episode audio hints. The index is
+  downloaded again only when a one-item query shows a different title count or
+  newest date, or after 30 minutes. Other metadata edits can take that long to
+  appear.
 
 ## Images (`data.ImageUrls`, `image.*`)
 

@@ -51,9 +51,14 @@ produces a frame.
 
 **Recovery.** If a step fails, either with a decoder error or with a playback
 clock that stops advancing, Marquee releases the current stream, asks the
-server to stop that encode, and renegotiates one step down. A network stall can
-also lower the bitrate. When the last step fails, the player stops with a
-clear error and a Back action; it does not keep retrying.
+server to stop that encode, and renegotiates one step down. A stall while the
+server still answers can also lower the bitrate. When the last step fails, the
+player stops with a clear error and Retry and Back actions; it does not keep
+retrying by itself.
+
+A lost connection is not a reason to step down. The player first asks whether
+the server answers. If not, it waits for up to about two minutes and then
+resumes with the same mode, bitrate, tracks and position.
 
 **Why HEVC before H.264.** On the reference TV, H.264 is limited to 1920x1088
 at level 4.2, whereas HEVC decodes up to 4096x2176 at level 5.1. Encoding to
@@ -188,7 +193,8 @@ Seeking favours a fast start over exact landing:
 
 The first visible frame is held until the audio sink has data, so the picture
 never starts silently. If audio is not ready within 1.5 s, the player enters
-recovery.
+recovery. At the last H.264 level there is nothing left to fall back to, so the
+video continues without audio instead.
 
 ## 7. Subtitles
 
