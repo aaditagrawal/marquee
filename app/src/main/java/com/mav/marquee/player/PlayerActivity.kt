@@ -30,16 +30,13 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.decoder.ffmpeg.FfmpegLibrary
 import androidx.media3.exoplayer.DefaultLoadControl
-import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.AudioSink
-import androidx.media3.exoplayer.mediacodec.MediaCodecRenderer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultAllocator
@@ -51,6 +48,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -76,6 +74,7 @@ class PlayerActivity : ComponentActivity() {
         const val STARTUP_STALL_MS = 8_000L
         const val TRANSCODE_FALLBACK_BITRATE = 12_000_000
         const val BUFFER_BYTES = 80 * 1024 * 1024
+        const val THUMB_INTERVAL_MS = 100L
     }
 
     // --- playback state ---------------------------------------------------------------------
@@ -95,6 +94,20 @@ class PlayerActivity : ComponentActivity() {
     private var confirmedVideoConversion: Triple<String, Int?, Int?>? = null
     private var transcodeBitrate = 0
     private var retriedSameLevel = false
+    private val steady = SteadyPlayback()
+    /** The item being loaded or played, known before its details are. */
+    private var loadingItemId: String? = null
+    /** The start in progress; null once the player owns the position. During an outage: where to resume. */
+    private var pendingStart: StartPoint? = null
+    /** Play or pause as last requested, so recovery never restarts a paused title. */
+    private var playIntent = true
+    /** Subtitle track given up by the recovery stream; Retry asks for it again. */
+    private var droppedSubtitle: Int? = null
+    private var recoveryJob: Job? = null
+    private var outage = false
+    private var reconnectBanner = false
+    private var extrasJob: Job? = null
+    private var extrasItemId: String? = null
     private var isMusic = false
     private var musicQueue: List<JsonObject> = emptyList()
     private var musicReportedId: String? = null
@@ -163,7 +176,7 @@ class PlayerActivity : ComponentActivity() {
     private lateinit var npArtist: TextView
 
     private val commitScrubTask = Runnable { commitScrub() }
-    private var thumbJob: Job? = null
+    private val thumbs by lazy { LatestAtRate<Long>(lifecycleScope, THUMB_INTERVAL_MS) { showThumbNow(it) } }
     private val hideOsdTask = Runnable { if (scrubTarget < 0) hideOsd() }
     private var statsJob: Job? = null
     private var upNextJob: Job? = null
@@ -185,7 +198,7 @@ class PlayerActivity : ComponentActivity() {
         Log.i(TAG, "MARQUEE_PLAYER_VIEWS ${SystemClock.elapsedRealtime() - tIntent}")
         val itemId = intent.getStringExtra("itemId")
         if (itemId.isNullOrBlank()) {
-            lifecycleScope.launch { surfaceReady.await(); buildOverlays(); fail("No item to play") }
+            lifecycleScope.launch { surfaceReady.await(); buildOverlays(); showFailure("No item to play", retry = false) }
             return
         }
         val startMs = intent.getLongExtra("startPositionMs", 0L)
@@ -194,11 +207,11 @@ class PlayerActivity : ComponentActivity() {
             buildOverlays()
             try { buildPlayer() } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                fail("Couldn't start the player")
+                showFailure("Couldn't start the player", retry = false)
                 return@launch
             }
             if (!Env.isLoggedIn) {
-                fail("Not signed in")
+                showFailure("Not signed in", retry = false)
                 return@launch
             }
             load(itemId, startMs)
@@ -280,8 +293,36 @@ class PlayerActivity : ComponentActivity() {
     // ========================================================================================
     // Loading / fallback
 
-    private fun load(itemId: String, startMs: Long) {
+    /** Choices from the launch Intent, only for the item they were made for. */
+    private fun launchHints(itemId: String?): LaunchHints = LaunchHints.forItem(itemId, intent.getStringExtra("itemId"), LaunchHints(
+        intent.getStringExtra("mediaSourceId"),
+        if (intent.hasExtra("audioStreamIndex")) intent.getIntExtra("audioStreamIndex", -1) else null,
+        if (intent.hasExtra("subtitleStreamIndex")) intent.getIntExtra("subtitleStreamIndex", -1) else null,
+    ))
+
+    private fun requestedMode(): DeviceProfile.Mode =
+        if (com.mav.marquee.BuildConfig.DEBUG) when (intent.getStringExtra("playbackMode")) {
+            "Remux" -> DeviceProfile.Mode.Remux
+            "Hevc" -> DeviceProfile.Mode.Hevc
+            "H264" -> DeviceProfile.Mode.H264
+            else -> DeviceProfile.Mode.Direct
+        } else DeviceProfile.Mode.Direct
+
+    /** Prewarmed streams are negotiated for the default mode and the stored quality only. */
+    private fun canUsePrewarm() = intent.getStringExtra("playbackMode") == null && qualityBitrate == null
+
+    private fun load(itemId: String, startMs: Long, play: Boolean = true) {
         loadJob?.cancel()
+        extrasJob?.cancel()
+        cancelRecovery()
+        val hints = launchHints(itemId)
+        loadingItemId = itemId
+        extrasItemId = null
+        pendingStart = StartPoint(startMs, hints.audio, hints.subtitle)
+        playIntent = play
+        droppedSubtitle = null
+        warmStream = null
+        musicQueue = emptyList()
         confirmedVideoConversion = null
         preferProgressiveRemux = true
         backdrop.visibility = View.VISIBLE
@@ -290,10 +331,8 @@ class PlayerActivity : ComponentActivity() {
             spinner.visibility = View.VISIBLE
             terminalFailure = false
             try {
-                val warm = if (intent.getStringExtra("playbackMode") == null) PlaybackPrewarm.take(
-                    this@PlayerActivity, itemId, startMs, intent.getStringExtra("mediaSourceId"),
-                    if (intent.hasExtra("audioStreamIndex")) intent.getIntExtra("audioStreamIndex", -1) else null,
-                    if (intent.hasExtra("subtitleStreamIndex")) intent.getIntExtra("subtitleStreamIndex", -1) else null,
+                val warm = if (canUsePrewarm()) PlaybackPrewarm.take(
+                    this@PlayerActivity, itemId, startMs, hints.mediaSourceId, hints.audio, hints.subtitle,
                 ) else { PlaybackPrewarm.discardPending(); null }
                 val it = warm?.item ?: JfApi.item(itemId)
                 warmStream = warm?.resolved
@@ -310,35 +349,28 @@ class PlayerActivity : ComponentActivity() {
                 }
                 isMusic = false
                 nowPlaying.visibility = View.GONE
-                mode = if (com.mav.marquee.BuildConfig.DEBUG) when (intent.getStringExtra("playbackMode")) {
-                    "Remux" -> DeviceProfile.Mode.Remux
-                    "Hevc" -> DeviceProfile.Mode.Hevc
-                    "H264" -> DeviceProfile.Mode.H264
-                    else -> DeviceProfile.Mode.Direct
-                } else DeviceProfile.Mode.Direct
+                mode = requestedMode()
                 transcodeBitrate = 0
                 retriedSameLevel = false
                 bindTitles(it)
                 segments = emptyList(); skippedSegments.clear(); nextEpisode = null; upNextDismissed = false
                 hideUpNext()
-                val audio = if (itemId == intent.getStringExtra("itemId") && intent.hasExtra("audioStreamIndex")) intent.getIntExtra("audioStreamIndex", -1) else null
-                val sub = if (itemId == intent.getStringExtra("itemId") && intent.hasExtra("subtitleStreamIndex")) intent.getIntExtra("subtitleStreamIndex", -1) else null
-                startStream(startMs, audio, sub)
-                launch { loadExtras(it) }
+                startStream(startMs, hints.audio, hints.subtitle, play)
             } catch (e: Exception) {
                 if (e is CancellationException && !isActive) throw e
-                Log.e(TAG, "load failed ${e.javaClass.simpleName}")
-                if (item != null) fallback("Couldn't start the stream", stall = false) else fail("Couldn't load this title")
+                startFailed(e, "Couldn't start the stream")
             }
         }
     }
 
     private suspend fun startStream(startMs: Long, audioIndex: Int?, subtitleIndex: Int?, playWhenReady: Boolean = true) {
         val it = item ?: return
+        pendingStart = StartPoint(startMs, audioIndex, subtitleIndex)
+        playIntent = playWhenReady
         val old = resolved
         Log.i(TAG, "QUALITY stored=${prefs.storedMaxBitrate} explicit=${qualityBitrate ?: 0} defaultUnlimited=${prefs.maxBitrate == 0} bandwidthEstimate=$bandwidth")
         val maxBr = qualityBitrate ?: if (mode == DeviceProfile.Mode.H264 && transcodeBitrate > 0) transcodeBitrate else prefs.maxBitrate
-        var r = warmStream?.also { warmStream = null; Log.i(TAG, "PREWARM hit item=${it.itemId}") } ?: withTimeout(12_000) { StreamResolver.resolve(it, mode, maxBr, startMs, audioIndex, subtitleIndex, prefs, intent.getStringExtra("mediaSourceId").takeIf { it != null && item?.str("Id") == intent.getStringExtra("itemId") }, preferProgressiveRemux, preferNextKeyframe = tSeek > 0) }
+        var r = warmStream?.also { warmStream = null; Log.i(TAG, "PREWARM hit item=${it.itemId}") } ?: withTimeout(12_000) { StreamResolver.resolve(it, mode, maxBr, startMs, audioIndex, subtitleIndex, prefs, launchHints(it.str("Id")).mediaSourceId, preferProgressiveRemux, preferNextKeyframe = tSeek > 0) }
         if (com.mav.marquee.BuildConfig.DEBUG && r.mode == DeviceProfile.Mode.H264 && intent.hasExtra("decoderTestWidth")) {
             val width = intent.getIntExtra("decoderTestWidth", 1920)
             val height = intent.getIntExtra("decoderTestHeight", 1080)
@@ -367,7 +399,7 @@ class PlayerActivity : ComponentActivity() {
             selectedSubtitle?.str("Codec")?.lowercase() in setOf("pgssub", "pgs", "dvdsub", "vobsub", "dvbsub")) {
             JfApi.stopEncoding(r.playSessionId)
             showBanner("Subtitles need conversion · picture will be SDR", 6_000)
-            startStream(startMs, audioIndex, -1, playWhenReady)
+            startStream(startMs, audioIndex, -1, playIntent)
             return
         }
         if (r.isTranscode && !r.videoCopy && TrackConversionPolicy.needsVideoConversion(selectedAudio, selectedSubtitle) &&
@@ -395,7 +427,8 @@ class PlayerActivity : ComponentActivity() {
         val sizeLabel = if (r.mode == DeviceProfile.Mode.H264) "1080p" else if ((video?.int("Width") ?: 0) > 1920) "4K" else "1080p"
         val hdr = if (r.isTranscode && !r.videoCopy) "" else if (video?.str("ColorTransfer") == "smpte2084") " HDR10" else if (video?.str("ColorTransfer") == "arib-std-b67") " HLG" else ""
         showBanner("Starting $sizeLabel$hdr · ${r.label}", 12_000)
-        renderers.beginAudioStartup(r.audioIndex != null)
+        // At the last level there is no better stream to switch to: late audio must not end playback.
+        renderers.beginAudioStartup(r.hasAudio, required = r.mode != DeviceProfile.Mode.H264)
         renderers.baseLayerColor = if (!r.isTranscode || r.videoCopy) when (video?.str("ColorTransfer")) {
             "smpte2084" -> ColorInfo.Builder().setColorSpace(C.COLOR_SPACE_BT2020)
                 .setColorRange(C.COLOR_RANGE_LIMITED).setColorTransfer(C.COLOR_TRANSFER_ST2084)
@@ -436,17 +469,159 @@ class PlayerActivity : ComponentActivity() {
         val initialMs = if (exactFallback) ExactPlaybackStart.localMs(startMs, r.progressiveStartMs) else localStartMs
         player.setSeekParameters(if (exactFallback) SeekParameters.EXACT else SeekParameters.CLOSEST_SYNC)
         renderers.beginExactStart(startMs, r.progressiveStartMs, if (tSeek > 0) tSeek else tIntent, exactFallback)
-        PrewarmExtractors.exactTarget(uri, if (exactFallback) initialMs else 0, r.audioIndex != null,
+        PrewarmExtractors.exactTarget(uri, if (exactFallback) initialMs else 0, r.hasAudio,
             r.durationMs?.let { (it - r.progressiveStartMs).coerceAtLeast(0) })
         Log.i(TAG, "SYNC_START requested=$startMs local=$initialMs sourceStart=${r.progressiveStartMs} exact=$exactFallback")
         if (com.mav.marquee.BuildConfig.DEBUG && intent.hasExtra("decoderTestFile")) {
             player.setMediaSource(androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory(
                 androidx.media3.datasource.FileDataSource.Factory()).createMediaSource(r.mediaItem), initialMs)
         } else player.setMediaItem(r.mediaItem, initialMs)
+        pendingStart = null
         player.prepare()
-        player.playWhenReady = playWhenReady
+        // The user may have paused while the stream was being negotiated.
+        player.playWhenReady = playIntent
         stallStart = 0
         trickplay = Trickplay.from(it, r.mediaSourceId)
+        val id = it.str("Id")
+        if (extrasItemId != id) {
+            extrasItemId = id
+            extrasJob = lifecycleScope.launch { loadExtras(it) }
+        }
+    }
+
+    /** Where playback is, or where the start in progress will begin. */
+    private fun resumePoint(): StartPoint = pendingStart
+        ?: StartPoint(playbackPositionMs().coerceAtLeast(0), resolved?.audioIndex, resolved?.subtitleIndex)
+
+    private fun startAt(point: StartPoint, play: Boolean, failure: String) {
+        loadJob?.cancel()
+        loadJob = lifecycleScope.launch {
+            try { startStream(point.positionMs, point.audio, point.subtitle, play) } catch (e: Exception) {
+                if (e is CancellationException && !isActive) throw e
+                startFailed(e, failure)
+            }
+        }
+    }
+
+    private fun startFailed(e: Exception, reason: String, stepDown: () -> Unit = {
+        if (item != null && !isMusic) fallback(reason, stall = false) else fail("Couldn't load this title")
+    }) {
+        Log.e(TAG, "start failed ${e.javaClass.simpleName}")
+        if (ConnectionRecovery.isConnectionFailure(e)) recoverConnection(stall = false, stepDown) else stepDown()
+    }
+
+    /**
+     * Finds out whether the server is there before the stream is blamed. Without an answer the same
+     * stream waits and resumes at the same position; [stepDown] runs only while the server answers.
+     */
+    private fun recoverConnection(stall: Boolean, stepDown: () -> Unit) {
+        if (recovering || terminalFailure || stopped) return
+        verificationJob?.cancel()
+        recovering = true
+        // A growing remux has no byte ranges, and an unfinished start has nothing to prepare again.
+        val restart = pendingStart != null || resolved?.isProgressiveRemux == true
+        val stuckAt = playbackPositionMs()
+        spinner.visibility = View.VISIBLE
+        recoveryJob = lifecycleScope.launch {
+            val step = ConnectionRecovery.step(JfApi.serverAnswers(), stall, retriedSameLevel)
+            Log.w(TAG, "RECOVERY step=$step stall=$stall mode=$mode restart=$restart")
+            when (step) {
+                ConnectionRecovery.Step.StepDown -> {
+                    recoveryJob = null
+                    recovering = false
+                    if (stall && player.isPlaying && playbackPositionMs() != stuckAt) spinner.visibility = View.GONE
+                    else stepDown()
+                }
+                ConnectionRecovery.Step.RetrySameLevel -> {
+                    retriedSameLevel = true
+                    resumeSameStream(resumePoint(), restart)
+                }
+                ConnectionRecovery.Step.Reconnect -> {
+                    pendingStart = resumePoint()
+                    outage = true
+                    player.stop()
+                    spinner.visibility = View.VISIBLE
+                    showReconnecting(ConnectionRecovery.GIVE_UP_MS + 30_000)
+                    val back = ConnectionRecovery.awaitServer(SystemClock::elapsedRealtime, JfApi::serverAnswers)
+                    if (back) {
+                        JfApi.dropIdleConnections()
+                        resumeSameStream(resumePoint(), restart)
+                    } else {
+                        recoveryJob = null
+                        fail("Can't reach the server. Check the connection and try again.")
+                    }
+                }
+            }
+        }
+    }
+
+    /** Same mode, bitrate, tracks and position; only the connection is new. */
+    private fun resumeSameStream(point: StartPoint, restart: Boolean) {
+        recoveryJob = null
+        Log.i(TAG, "RECOVERY resume mode=$mode at=${point.positionMs} restart=$restart play=$playIntent")
+        showReconnecting(12_000)
+        if (restart) reportStopped()
+        player.stop()
+        outage = false
+        recovering = false
+        stallStart = 0
+        noProgressSince = 0
+        spinner.visibility = View.VISIBLE
+        val id = loadingItemId
+        when {
+            !restart -> {
+                pendingStart = null
+                renderers.beginAudioStartup(resolved?.hasAudio == true, required = resolved?.mode != DeviceProfile.Mode.H264)
+                player.prepare()
+            }
+            (item == null || isMusic) && id != null -> load(id, point.positionMs, playIntent)
+            else -> startAt(point, playIntent, "Couldn't restart this stream")
+        }
+    }
+
+    /** Another start replaces whatever recovery was doing. */
+    private fun cancelRecovery() {
+        recoveryJob?.cancel()
+        recoveryJob = null
+        outage = false
+        recovering = false
+    }
+
+    private fun showReconnecting(ms: Long) {
+        showBanner("Reconnecting…", ms)
+        reconnectBanner = true
+    }
+
+    private fun retryPlayback(point: StartPoint) {
+        closeSheet()
+        cancelRecovery()
+        terminalFailure = false
+        retriedSameLevel = false
+        stallStart = 0
+        noProgressSince = 0
+        spinner.visibility = View.VISIBLE
+        val id = loadingItemId
+        if (isMusic && musicQueue.isNotEmpty()) {
+            pendingStart = null
+            bindMusic(player.currentMediaItemIndex)
+            player.prepare()
+            player.playWhenReady = true
+        } else if (item == null || isMusic) {
+            if (id != null) load(id, point.positionMs) else finish()
+        } else {
+            mode = requestedMode()
+            transcodeBitrate = 0
+            preferProgressiveRemux = true
+            val subtitle = droppedSubtitle ?: point.subtitle
+            droppedSubtitle = null
+            startAt(point.copy(subtitle = subtitle), play = true, "Couldn't start the stream")
+        }
+    }
+
+    // Leaving stops waiting for the server at once, before the activity transition.
+    override fun finish() {
+        recoveryJob?.cancel()
+        super.finish()
     }
 
     /** Progressive recovery, video-copy remux, HEVC, then aligned H.264 SDR. */
@@ -454,7 +629,8 @@ class PlayerActivity : ComponentActivity() {
         if (recovering || terminalFailure) return
         verificationJob?.cancel()
         recovering = true
-        val pos = playbackPositionMs().coerceAtLeast(0)
+        val point = resumePoint()
+        val pos = point.positionMs
         val r = resolved
         val next = when {
             r?.isProgressiveRemux == true -> DeviceProfile.Mode.Direct.also { preferProgressiveRemux = false }
@@ -497,16 +673,20 @@ class PlayerActivity : ComponentActivity() {
                 val subtitleIndex = if (!preferProgressiveRemux && r?.isProgressiveRemux == true &&
                     TrackConversionPolicy.canEmbedBitmap(r.subtitleStreams().firstOrNull { it.int("Index") == r.subtitleIndex })) {
                     showBanner("Subtitles unavailable on the recovery stream", 6_000)
+                    droppedSubtitle = r.subtitleIndex
                     -1
-                } else r?.subtitleIndex
-                startStream(pos, r?.audioIndex, subtitleIndex)
-            } catch (e: Exception) {
+                } else if (r != null) r.subtitleIndex else point.subtitle
+                startStream(pos, if (r != null) r.audioIndex else point.audio, subtitleIndex, playIntent)
                 recovering = false
+            } catch (e: Exception) {
+                // Whoever cancelled this start has already taken over the recovery state.
                 if (e is CancellationException && !isActive) throw e
-                Log.e(TAG, "fallback failed ${e.javaClass.simpleName}")
-                if (mode != DeviceProfile.Mode.H264 || transcodeBitrate > 3_000_000) fallback("Server error", stall = false)
-                else fail("Couldn't start playback")
-            } finally { recovering = false }
+                recovering = false
+                startFailed(e, "Server error") {
+                    if (mode != DeviceProfile.Mode.H264 || transcodeBitrate > 3_000_000) fallback("Server error", stall = false)
+                    else fail("Couldn't start playback")
+                }
+            }
         }
     }
 
@@ -514,6 +694,7 @@ class PlayerActivity : ComponentActivity() {
         val id = it.str("Id") ?: return
         val runtimeMs = (it.long("RunTimeTicks") ?: 0) / 10_000
         val segs = parseMediaSegments(id, JfApi.mediaSegments(id)).toMutableList()
+        if (!currentCoroutineContext().isActive || item?.str("Id") != id) return
         // Coverage is per episode. Use named chapters only when real segments are absent.
         if (segs.isEmpty()) {
             val ch = it.arr("Chapters").objs()
@@ -537,7 +718,7 @@ class PlayerActivity : ComponentActivity() {
         if (it.str("Type") == "Episode") {
             val series = it.str("SeriesId")
             val successor = if (series != null) runCatching { JfApi.nextEpisode(series, id) }.getOrNull() else null
-            if (item?.str("Id") != id) return
+            if (!currentCoroutineContext().isActive || item?.str("Id") != id) return
             nextEpisode = successor
             osd.setNextEpisodeAvailable(successor != null)
         }
@@ -577,6 +758,7 @@ class PlayerActivity : ComponentActivity() {
         resolved = null
         tPrepare = SystemClock.elapsedRealtime()
         player.setMediaItems(items, 0, 0)
+        pendingStart = null
         player.prepare()
         player.playWhenReady = true
     }
@@ -630,9 +812,10 @@ class PlayerActivity : ComponentActivity() {
             bufferingJob?.cancel()
             if (state == Player.STATE_BUFFERING && ttffMs >= 0) {
                 bufferingJob = lifecycleScope.launch { delay(400); spinner.visibility = View.VISIBLE }
-            } else spinner.visibility = if (!terminalFailure && (state == Player.STATE_BUFFERING || ttffMs < 0 || tSeek > 0)) View.VISIBLE else View.GONE
+            } else spinner.visibility = if (!terminalFailure && (state == Player.STATE_BUFFERING || ttffMs < 0 || tSeek > 0 || recovering)) View.VISIBLE else View.GONE
             if (state == Player.STATE_READY) {
                 stallStart = 0
+                if (reconnectBanner) { reconnectBanner = false; bannerJob?.cancel(); banner.visibility = View.GONE }
                 applyInitialTracks()
                 if (tSeek > 0 && !seekReadyRecorded) {
                     Log.i(TAG, "SEEK ready_ms=${SystemClock.elapsedRealtime() - tSeek}")
@@ -644,6 +827,8 @@ class PlayerActivity : ComponentActivity() {
             if (state == Player.STATE_ENDED) onEnded()
             updatePlayButton()
         }
+
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) { playIntent = playWhenReady }
 
         override fun onVideoSizeChanged(videoSize: VideoSize) {
             videoFrame.setAspectRatio(if (videoSize.height > 0) videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height else 0f)
@@ -662,28 +847,17 @@ class PlayerActivity : ComponentActivity() {
 
         override fun onPlayerError(error: PlaybackException) {
             Log.e(TAG, "error ${error.errorCodeName} cause=${error.cause?.javaClass?.simpleName}")
+            if (recovering || terminalFailure) return
+            val failure = ConnectionRecovery.classify(error)
             if (isMusic) {
-                showBanner("Skipping a track that failed to play", 4000)
-                if (player.hasNextMediaItem()) { player.seekToNextMediaItem(); player.prepare() } else finish()
+                if (failure == PlaybackFailure.Connection) recoverConnection(stall = false) { skipFailedTrack() } else skipFailedTrack()
                 return
             }
-            val cause = error.cause
-            val http5xx = (cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode?.let { it >= 500 } == true
-            val decoder = error.errorCode in PlaybackException.ERROR_CODE_DECODER_INIT_FAILED..PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED ||
-                (error as? ExoPlaybackException)?.type == ExoPlaybackException.TYPE_RENDERER ||
-                cause is MediaCodecRenderer.DecoderInitializationException
-            val network = error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
-                error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
-            when {
-                network && resolved?.isProgressiveRemux == true -> fallback("Reconnecting with a seekable stream", stall = false)
-                network && !retriedSameLevel -> {
-                    retriedSameLevel = true
-                    showBanner("Network hiccup — reconnecting", 4000)
-                    player.prepare()
-                }
-                decoder -> fallback("The TV couldn't decode this stream", stall = false)
-                http5xx -> fallback("The server hit an error", stall = false)
-                else -> fallback("Playback error (${error.errorCodeName})", stall = false)
+            when (failure) {
+                PlaybackFailure.Connection -> recoverConnection(stall = false) { fallback("The connection kept dropping", stall = true) }
+                PlaybackFailure.Decoder -> fallback("The TV couldn't decode this stream", stall = false)
+                PlaybackFailure.ServerError -> fallback("The server hit an error", stall = false)
+                PlaybackFailure.Other -> fallback("Playback error (${error.errorCodeName})", stall = false)
             }
         }
 
@@ -706,6 +880,11 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    private fun skipFailedTrack() {
+        showBanner("Skipping a track that failed to play", 4000)
+        if (player.hasNextMediaItem()) { player.seekToNextMediaItem(); player.prepare() } else finish()
+    }
+
     private val analytics = object : AnalyticsListener {
         override fun onLoadCompleted(eventTime: AnalyticsListener.EventTime, loadEventInfo: androidx.media3.exoplayer.source.LoadEventInfo, mediaLoadData: androidx.media3.exoplayer.source.MediaLoadData) {
             Log.i(TAG, "LOAD type=${mediaLoadData.dataType} duration=${loadEventInfo.loadDurationMs} bytes=${loadEventInfo.bytesLoaded} position=${loadEventInfo.dataSpec.position}")
@@ -717,7 +896,7 @@ class PlayerActivity : ComponentActivity() {
                 ttffMs = now - tPrepare
                 backdrop.visibility = View.GONE
                 spinner.visibility = View.GONE
-                thumbJob?.cancel(); thumb.visibility = View.GONE
+                thumbs.cancel(); thumb.visibility = View.GONE
                 bannerJob?.cancel(); banner.visibility = View.GONE
                 Log.i(TAG, "MARQUEE_TTFF ${now - tIntent} prepare=$ttffMs item=${resolved?.itemId}")
                 if (tSeek > 0) {
@@ -738,7 +917,7 @@ class PlayerActivity : ComponentActivity() {
                 }
             } else if (tSeek > 0) {
                 spinner.visibility = View.GONE
-                thumbJob?.cancel(); thumb.visibility = View.GONE
+                thumbs.cancel(); thumb.visibility = View.GONE
                 Log.i(TAG, "SEEK first_frame_ms=${SystemClock.elapsedRealtime() - tSeek}")
                 tSeek = 0
             }
@@ -811,6 +990,7 @@ class PlayerActivity : ComponentActivity() {
                 tick++
                 if (!::player.isInitialized) continue
                 updateTimes()
+                if (steady.tick(SystemClock.elapsedRealtime(), player.isPlaying, playbackPositionMs())) retriedSameLevel = false
                 checkStall()
                 checkSegments()
                 if (tick % 10 == 0) Log.i(TAG, "AUDIO_PROGRESS item=${resolved?.itemId} position=${playbackPositionMs()} output=$audioOut decoder=$audioDecoder route=${renderers.audioRoute.route}")
@@ -827,7 +1007,7 @@ class PlayerActivity : ComponentActivity() {
             if (pos != lastPositionMs) { lastPositionMs = pos; noProgressSince = now }
             else if (noProgressSince > 0 && now - noProgressSince > STALL_MS) {
                 noProgressSince = now
-                if (isMusic) recoverMusic() else fallback("Playback stopped advancing", stall = true)
+                recoverConnection(stall = true) { if (isMusic) recoverMusic() else fallback("Playback stopped advancing", stall = true) }
                 return
             }
         } else noProgressSince = 0
@@ -836,7 +1016,8 @@ class PlayerActivity : ComponentActivity() {
         val waited = SystemClock.elapsedRealtime() - stallStart
         if (waited > limit) {
             stallStart = 0
-            if (isMusic) recoverMusic() else fallback(if (ttffMs < 0) "Stream is taking too long to start" else "Stream stalled for ${waited / 1000} s", stall = true)
+            val reason = if (ttffMs < 0) "Stream is taking too long to start" else "Stream stalled for ${waited / 1000} s"
+            recoverConnection(stall = true) { if (isMusic) recoverMusic() else fallback(reason, stall = true) }
         } else if (waited > 3000) {
             showBanner("Buffering… ${(waited / 1000)} s (bandwidth ${bandwidth / 1_000_000} Mbps)", 1500)
         }
@@ -894,6 +1075,7 @@ class PlayerActivity : ComponentActivity() {
         skipBtn.visibility = View.GONE
         Log.i(TAG, "UP_NEXT item=${resolved?.itemId} next=${next.str("Id")} position=${playbackPositionMs()} countdown=${prefs.upNextSeconds}")
         (upNext.getChildAt(1) as? ViewGroup)?.getChildAt(0)?.requestFocus()
+        if (canUsePrewarm()) next.str("Id")?.let { PlaybackPrewarm.prewarmNext(this, it) }
         val label = "S${next.int("ParentIndexNumber") ?: "?"} · E${next.int("IndexNumber") ?: "?"}  ${next.str("Name") ?: ""}"
         upNextJob?.cancel()
         upNextJob = lifecycleScope.launch {
@@ -956,6 +1138,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun reportProgress() {
+        if (outage) return
         if (isMusic) {
             val id = musicReportedId ?: return
             musicLastPositionMs = playbackPositionMs()
@@ -996,11 +1179,13 @@ class PlayerActivity : ComponentActivity() {
         stopped = true
         startupJob?.cancel()
         loadJob?.cancel()
+        recoveryJob?.cancel()
+        extrasJob?.cancel()
         progressJob?.cancel()
         statsJob?.cancel()
         bufferingJob?.cancel()
         verificationJob?.cancel()
-        thumbJob?.cancel()
+        thumbs.cancel()
         upNextJob?.cancel()
         if (::root.isInitialized) {
             root.removeCallbacks(hideOsdTask)
@@ -1073,7 +1258,8 @@ class PlayerActivity : ComponentActivity() {
             return true
         }
         if (sheet.visibility == View.VISIBLE) {
-            if (code == KeyEvent.KEYCODE_BACK && down) { closeSheet(); return true }
+            // Behind the failure sheet there is nothing left to watch.
+            if (code == KeyEvent.KEYCODE_BACK && down) { if (terminalFailure) finish() else closeSheet(); return true }
             if (down && (code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_DPAD_DOWN)) {
                 val index = sheetList.indexOfChild(root.findFocus())
                 val next = index + if (code == KeyEvent.KEYCODE_DPAD_UP) -1 else 1
@@ -1091,6 +1277,7 @@ class PlayerActivity : ComponentActivity() {
             }
             return false
         }
+        if (outage && code == KeyEvent.KEYCODE_BACK && down) { finish(); return true }
         if (upNext.visibility == View.VISIBLE) {
             if (code == KeyEvent.KEYCODE_BACK && down) { upNextDismissed = true; hideUpNext(); return true }
             return false
@@ -1178,7 +1365,8 @@ class PlayerActivity : ComponentActivity() {
     private var scrubTarget = -1L
 
     /** Live progressive MKV has no final duration/Cues; Jellyfin already knows the source runtime. */
-    private fun playbackPositionMs(): Long = player.currentPosition + (resolved?.progressiveStartMs ?: 0)
+    private fun playbackPositionMs(): Long = pendingStart?.positionMs?.takeIf { outage }
+        ?: (player.currentPosition + (resolved?.progressiveStartMs ?: 0))
 
     private fun playbackDurationMs(): Long = if (resolved?.isProgressiveRemux == true)
         resolved?.durationMs ?: player.duration else player.duration
@@ -1207,7 +1395,7 @@ class PlayerActivity : ComponentActivity() {
         val t = scrubTarget
         scrubTarget = -1
         seek.scrubMs = -1
-        thumbJob?.cancel()
+        thumbs.cancel()
         if (t >= 0) seekTo(t)
         scheduleHide()
     }
@@ -1216,11 +1404,19 @@ class PlayerActivity : ComponentActivity() {
         root.removeCallbacks(commitScrubTask)
         scrubTarget = -1
         seek.scrubMs = -1
-        thumbJob?.cancel(); thumb.visibility = View.GONE
+        thumbs.cancel(); thumb.visibility = View.GONE
         seek.invalidate()
     }
 
     private fun seekTo(ms: Long) {
+        if (outage) {
+            // Nothing can load yet. Move the point where playback resumes once the server is back.
+            pendingStart = resumePoint().copy(positionMs = ms)
+            if (resolved?.isProgressiveRemux != true) player.seekTo(ms)
+            thumb.visibility = View.GONE
+            updateTimes()
+            return
+        }
         tSeek = SystemClock.elapsedRealtime()
         stallStart = tSeek
         seekReadyRecorded = false
@@ -1232,6 +1428,7 @@ class PlayerActivity : ComponentActivity() {
             preferProgressiveRemux = true
             val playing = player.playWhenReady
             val seekStart = tSeek
+            cancelRecovery()
             reportStopped()
             player.stop()
             spinner.visibility = View.VISIBLE
@@ -1244,11 +1441,11 @@ class PlayerActivity : ComponentActivity() {
                     tSeek = seekStart
                 } catch (e: Exception) {
                     if (e is CancellationException && !isActive) throw e
-                    fallback("Couldn't seek this stream", stall = false)
+                    startFailed(e, "Couldn't seek this stream")
                 }
             }
         } else {
-            renderers.beginAudioStartup(r?.audioIndex != null)
+            renderers.beginAudioStartup(r?.hasAudio == true, required = r?.mode != DeviceProfile.Mode.H264)
             renderers.beginExactStart(ms, 0, tSeek, false)
             player.setSeekParameters(SeekParameters.CLOSEST_SYNC)
             spinner.visibility = View.VISIBLE
@@ -1258,18 +1455,15 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
-    private fun showThumb(ms: Long) {
-        val tp = trickplay ?: return
-        thumbJob?.cancel()
-        thumbJob = lifecycleScope.launch {
-            delay(60)
-            val bmp = tp.thumbnail(ms) ?: return@launch
-            thumb.setImageBitmap(bmp)
-            val w = thumb.layoutParams.width
-            val x = (seek.left + osd.left + seek.xFor(ms) - w / 2f).coerceIn(dp(24).toFloat(), (root.width - w - dp(24)).toFloat())
-            thumb.translationX = x
-            thumb.visibility = View.VISIBLE
-        }
+    private fun showThumb(ms: Long) { if (trickplay != null) thumbs.submit(ms) }
+
+    private suspend fun showThumbNow(ms: Long) {
+        val bmp = trickplay?.thumbnail(ms) ?: return
+        thumb.setImageBitmap(bmp)
+        val w = thumb.layoutParams.width
+        val x = (seek.left + osd.left + seek.xFor(ms) - w / 2f).coerceIn(dp(24).toFloat(), (root.width - w - dp(24)).toFloat())
+        thumb.translationX = x
+        thumb.visibility = View.VISIBLE
     }
 
     private fun togglePlay() {
@@ -1471,15 +1665,8 @@ class PlayerActivity : ComponentActivity() {
         val hdr = StreamResolver.hasHdrBaseLayer(r.videoStream())
         val heading = if (hdr) "These tracks convert video to SDR, up to 1080p" else "These tracks convert video, up to 1080p"
         fun resumeWith(subtitle: Int?) {
-            if (initial) {
-                loadJob = lifecycleScope.launch {
-                    try { startStream(startMs, audio, subtitle) }
-                    catch (e: Exception) {
-                        if (e is CancellationException && !isActive) throw e
-                        fallback("Track switch failed", stall = false)
-                    }
-                }
-            } else restartWith(audio, subtitle)
+            if (initial) startAt(StartPoint(startMs, audio, subtitle), play = true, "Track switch failed")
+            else restartWith(audio, subtitle)
         }
         val choices = mutableListOf(Triple(if (initial) "Cancel playback" else "Keep current tracks", true) {
             if (initial) finish()
@@ -1507,12 +1694,11 @@ class PlayerActivity : ComponentActivity() {
         val pos = playbackPositionMs()
         if (resolved?.isProgressiveRemux == true) preferProgressiveRemux = false
         reportStopped()
+        cancelRecovery()
+        droppedSubtitle = null
         showBanner("Switching track…", 2500)
         spinner.visibility = View.VISIBLE
-        loadJob?.cancel()
-        loadJob = lifecycleScope.launch {
-            try { startStream(pos, audio, sub ?: -1) } catch (e: Exception) { fallback("Track switch failed", stall = false) }
-        }
+        startAt(StartPoint(pos, audio, sub ?: -1), play = true, "Track switch failed")
     }
 
     // ========================================================================================
@@ -1547,7 +1733,7 @@ class PlayerActivity : ComponentActivity() {
         root.removeCallbacks(hideOsdTask)
         osd.visibility = View.GONE
         updateCaptionInsets()
-        if (tSeek == 0L) { thumbJob?.cancel(); thumb.visibility = View.GONE }
+        if (tSeek == 0L) { thumbs.cancel(); thumb.visibility = View.GONE }
         playerView.requestFocus()
     }
 
@@ -1582,25 +1768,44 @@ class PlayerActivity : ComponentActivity() {
     private var bannerJob: Job? = null
 
     private fun showBanner(msg: String, ms: Long) {
+        reconnectBanner = false
         banner.text = msg
         banner.visibility = View.VISIBLE
         bannerJob?.cancel()
         bannerJob = lifecycleScope.launch { delay(ms); banner.visibility = View.GONE }
     }
 
-    private fun fail(msg: String) {
+    private fun fail(msg: String) = showFailure(msg, retry = true)
+
+    private fun showFailure(msg: String, retry: Boolean) {
         Log.e(TAG, "FAIL $msg")
+        val point = pendingStart ?: if (retry && ::player.isInitialized) resumePoint() else StartPoint(0, null, null)
         terminalFailure = true
         reportStopped()
+        cancelRecovery()
+        sheetGeneration++  // A late episode list must not replace this sheet.
+        bannerJob?.cancel(); banner.visibility = View.GONE
         spinner.visibility = View.GONE
         if (::player.isInitialized) player.stop()
         sheetList.removeAllViews()
         sheetList.addView(text(20f, Tok.TextPrimary, true).apply { text = "Can't play"; setPadding(0, 0, 0, dp(8)) })
         sheetList.addView(text(14f, Tok.TextSecondary).apply { text = msg; setPadding(0, 0, 0, dp(16)) })
-        val back = OsdButton(this, "Back", primary = true).apply { setOnClickListener { finish() } }
-        sheetList.addView(back, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)))
+        val back = OsdButton(this, "Back", primary = !retry).apply { id = View.generateViewId(); setOnClickListener { finish() } }
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; clipChildren = false; clipToPadding = false }
+        val again = if (!retry) null else OsdButton(this, "Retry", primary = true).apply {
+            id = View.generateViewId()
+            setOnClickListener { retryPlayback(point) }
+            // Focus stays inside the sheet; the video view behind it is focusable too.
+            nextFocusLeftId = id
+            nextFocusRightId = back.id
+            row.addView(this, LinearLayout.LayoutParams(0, dp(40), 1f).apply { rightMargin = dp(10) })
+        }
+        back.nextFocusLeftId = again?.id ?: back.id
+        back.nextFocusRightId = back.id
+        row.addView(back, LinearLayout.LayoutParams(0, dp(40), 1f))
+        sheetList.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)))
         sheet.visibility = View.VISIBLE
-        back.requestFocus()
+        (again ?: back).requestFocus()
     }
 
     // --- diagnostics -----------------------------------------------------------------------

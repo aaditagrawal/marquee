@@ -33,6 +33,8 @@ internal class Resolved(
     val streams: List<JsonObject> get() = mediaSource.arr("MediaStreams").objs()
     fun videoStream() = streams.firstOrNull { it.str("Type") == "Video" }
     fun audioStreams() = streams.filter { it.str("Type") == "Audio" }
+    /** An index alone is not enough: a silent source can still carry a default index such as -1. */
+    val hasAudio: Boolean get() = audioIndex != null && audioStreams().any { it.int("Index") == audioIndex }
     fun subtitleStreams() = streams.filter { it.str("Type") == "Subtitle" }
 
     val label: String

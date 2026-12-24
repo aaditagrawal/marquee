@@ -19,6 +19,8 @@ internal class BufferedLiveStream(private val call: Call, val capacity: Int = 16
     private val finished = CountDownLatch(1)
     private var started = false
     val bufferedBytes: Int get() = synchronized(monitor) { count }
+    /** Why the connection ended early; null while it works and when we closed it ourselves. */
+    val lastFailure: IOException? get() = synchronized(monitor) { failure }
     fun start() = synchronized(monitor) {
         check(!started); started = true
         Thread({ pump() }, "MarqueeSpeculativeStream").apply { isDaemon = true; start() }
@@ -28,7 +30,7 @@ internal class BufferedLiveStream(private val call: Call, val capacity: Int = 16
             call.execute().use { r ->
                 synchronized(monitor) {
                     if (closed) return@use
-                    if (!r.isSuccessful) throw IOException("Speculative HTTP ${r.code}")
+                    if (!r.isSuccessful) throw JfHttpException(r.code, "Speculative HTTP ${r.code}")
                     response = r
                 }
                 headers.countDown()
@@ -50,7 +52,7 @@ internal class BufferedLiveStream(private val call: Call, val capacity: Int = 16
         } catch (_: InterruptedException) {
             synchronized(monitor) { failure = IOException("Speculative stream interrupted") }
         } catch (e: IOException) {
-            synchronized(monitor) { failure = IOException("Speculative stream unavailable", e) }
+            synchronized(monitor) { if (!closed) failure = IOException("Speculative stream unavailable", e) }
         } finally {
             headers.countDown(); finished.countDown()
             synchronized(monitor) { ended = true; monitor.notifyAll() }

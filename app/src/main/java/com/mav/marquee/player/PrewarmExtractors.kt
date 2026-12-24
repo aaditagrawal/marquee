@@ -36,6 +36,11 @@ internal object PrewarmExtractors : ExtractorsFactory {
         ?.takeIf { it.uri == uri && it.expires >= android.os.SystemClock.elapsedRealtime() }
         ?.let { RemuxSyncIndex.restartMs(it.map, requestedMs, remux = false) }
 
+    /** Play kept focus until now: the index is used within the next moments. */
+    fun renew(uri: Uri) {
+        cached?.takeIf { it.uri == uri }?.let { cached = it.copy(expires = android.os.SystemClock.elapsedRealtime() + PrewarmTtl.DIRECT_MS) }
+    }
+
     internal fun timedSeekMap(durationUs: Long, exact: Boolean): SeekMap =
         if (exact) PrerollSeekMap(durationUs) else SeekMap.Unseekable(durationUs)
 
@@ -71,7 +76,7 @@ internal object PrewarmExtractors : ExtractorsFactory {
                 }
             }
             index?.takeIf { it.isSeekable }?.let {
-                cached = Index(uri, it, android.os.SystemClock.elapsedRealtime() + 30_000)
+                cached = Index(uri, it, android.os.SystemClock.elapsedRealtime() + PrewarmTtl.DIRECT_MS)
                 android.util.Log.i("MarqueePlayer", "PREWARM index item=${r.itemId} ms=${android.os.SystemClock.elapsedRealtime() - begin} seekable=true")
             }
         } catch (e: kotlinx.coroutines.CancellationException) { throw e }

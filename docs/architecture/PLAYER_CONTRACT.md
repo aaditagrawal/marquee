@@ -58,7 +58,9 @@ PlaybackInfo, resolves a stream URL without credentials, warms the connection,
 preloads a 960x540 RGB_565 backdrop and, for direct files, prefetches the
 header and Cues ranges into a bounded RAM cache. It never starts a transcode.
 Entries are matched against the account, preferences, position and all launch
-options, and expire after 30 s.
+options. Direct-play entries stay valid while Play has focus and for 5 minutes
+afterwards; conversions expire after 30 s. Play takes the resolved stream as
+soon as it is known and does not wait for unfinished prefetches.
 
 Focus tracking:
 
