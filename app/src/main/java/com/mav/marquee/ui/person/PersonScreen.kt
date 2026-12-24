@@ -49,8 +49,10 @@ import com.mav.marquee.ui.library.kit.KText
 import com.mav.marquee.ui.library.kit.NetImage
 import com.mav.marquee.ui.library.kit.PivotSpec
 import com.mav.marquee.ui.library.kit.PosterCard
+import com.mav.marquee.ui.library.kit.RecoveryGate
 import com.mav.marquee.ui.library.kit.SkeletonBox
 import com.mav.marquee.ui.library.kit.TvChip
+import com.mav.marquee.ui.library.kit.WhileVisible
 import com.mav.marquee.ui.library.kit.initials
 import com.mav.marquee.ui.library.kit.px
 import com.mav.marquee.ui.library.kit.restorable
@@ -62,6 +64,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
@@ -76,16 +79,26 @@ internal class PersonModel(val id: String) {
     var headerFocused = true
     val grid = LazyGridState()
     val focus = FocusMemory()
+    /** True only after a successful load, so a failed page loads again on re-entry. */
     private var loaded = false
+    private var loadJob: Job? = null
+    private var loadTicket = 0
+    private val recovery = RecoveryGate()
     var loading by mutableStateOf(false)
         private set
     var testPolicy: com.mav.marquee.ui.library.kit.ScreenTestPolicy? = null
 
-    fun load(force: Boolean = false) {
-        if (loaded && !force) return
-        loaded = true; error = null; loading = true
-        if (credits?.isEmpty() == true) credits = null
-        scope.launch {
+    /** [quiet] keeps the error and its Retry button on screen until there is an answer to replace them. */
+    fun load(force: Boolean = false, quiet: Boolean = false) {
+        if (!force && (loaded || loadJob?.isActive == true)) return
+        loadJob?.cancel()
+        recovery.loadStarted()
+        val ticket = ++loadTicket
+        if (!quiet) {
+            error = null; loading = true
+            if (credits?.isEmpty() == true) credits = null
+        }
+        loadJob = scope.launch {
             try {
                 testPolicy?.before("person")
                 kotlinx.coroutines.coroutineScope {
@@ -93,11 +106,19 @@ internal class PersonModel(val id: String) {
                     val c = async { JellyfinRepository.itemsWithPerson(id, 200) }
                     person = p.await().also(com.mav.marquee.ui.library.kit.ItemCache::put); credits = c.await()
                 }
+                error = null
+                loaded = true
             } catch(e: CancellationException) { throw e }
-            catch(e: Exception) { error = "Couldn't load this person. Check the connection and try again."; if (credits == null) credits = emptyList() }
-            finally { loading = false }
+            catch(e: Exception) {
+                loaded = false
+                error = "Couldn't load this person. Check the connection and try again."; if (credits == null) credits = emptyList()
+            }
+            finally { if (ticket == loadTicket) loading = false }
         }
     }
+
+    /** Collect while the page is visible: each server recovery loads a failed page again, once. */
+    suspend fun watchRecovery() = recovery.collect(settle = { loadJob?.join() }, retry = { load(quiet = true) })
 
     companion object {
         private val cache = LinkedHashMap<String, PersonModel>()
@@ -117,6 +138,7 @@ fun PersonScreen(personId: String) {
     val context = androidx.compose.ui.platform.LocalContext.current
     if (model.testPolicy == null) model.testPolicy = com.mav.marquee.ui.library.kit.ScreenTestPolicy.from(context)
     LaunchedEffect(model) { model.load() }
+    WhileVisible(model) { model.watchRecovery() }
     if (com.mav.marquee.BuildConfig.DEBUG) com.mav.marquee.ui.library.kit.ScreenStateMarker("person", when {
         model.loading -> if (model.person == null) "skeleton" else "seeded"
         model.error != null -> "error"
@@ -171,7 +193,11 @@ fun PersonScreen(personId: String) {
     LaunchedEffect(Unit) { model.focus.arm("back") }
     LaunchedEffect(model.credits != null, model.error) {
         if (model.error != null) model.focus.focus("retry")
-        else if (model.credits != null) model.focus.arm(model.credits?.firstOrNull()?.let { "c_" + it.id } ?: "back")
+        else if (model.credits != null) {
+            val first = model.credits?.firstOrNull()?.let { "c_" + it.id }
+            // The Retry button is gone once titles load; anything else keeps its focus.
+            if (first != null && model.focus.last == "retry") model.focus.focus(first) else model.focus.arm(first ?: "back")
+        }
     }
 }
 

@@ -128,7 +128,7 @@ object MarqueeImages {
         return task.await()
     }
 
-    private suspend fun decode(url: String, opaque: Boolean, diskOnly: Boolean, hardware: Boolean): Bitmap? {
+    private suspend fun decode(url: String, opaque: Boolean, diskOnly: Boolean, hardware: Boolean, retain: Boolean = true): Bitmap? {
         val cacheKey = key(url, hardware)
         memory.get(cacheKey)?.let { return it }
         if (diskOnly) StartupArt.read(url, opaque, hardware && opaque)?.let { memory.put(cacheKey, it); return it }
@@ -147,12 +147,16 @@ object MarqueeImages {
         val res = loader.execute(req) as? SuccessResult ?: return null
         val bmp = res.image.toBitmap()
         if (bmp.config != Bitmap.Config.HARDWARE) bmp.prepareToDraw()
-        memory.put(cacheKey, bmp)
+        if (retain) memory.put(cacheKey, bmp)
         return bmp
     }
 
-    /** Focus-dwell artwork belongs to its caller: cancel its fetch/decode when focus moves. */
-    suspend fun loadFocused(url: String): Bitmap? = memory.get(url) ?: decode(url, opaque = true, diskOnly = false, hardware = false)
+    /**
+     * Focus-dwell artwork belongs to its caller: cancel its fetch/decode when focus moves. Only [HeroArt] reads
+     * this size, and it keeps the baked copy, so the raw bitmap must not push posters out of the memory cache.
+     */
+    suspend fun loadFocused(url: String): Bitmap? =
+        memory.get(url) ?: decode(url, opaque = true, diskOnly = false, hardware = false, retain = false)
 
     /** Settings can call this from a coroutine. No IO or eviction work happens on the main thread. */
     suspend fun clearCache() = withContext(Dispatchers.IO) {
