@@ -23,8 +23,8 @@ uv run --no-project python tools/publish_manifest.py --write
 ```
 
 - Files: **411** (including this manifest)
-- Total size: **18,847,161 bytes** (excluding this manifest)
-- SHA-256 of the sorted listing: `daead46506ab864e5dff256457004b94192b5aecec39994ed62f3cc2738267d8`
+- Total size: **18,847,558 bytes** (excluding this manifest)
+- SHA-256 of the sorted listing: `66287e8998b0ef7f85b077ae5a66d13ad5bd80ad147a4d314fefea79ea00b898`
 
 The listing is the `sha256sum` output for every file except this manifest, one
 `<sha256><two spaces><path><newline>` line per file in the order below, hashed as UTF-8.
@@ -255,7 +255,7 @@ This manifest cannot contain its own hash, so it is listed without one.
 | `app/src/test/java/com/mav/marquee/ui/home/InstantFrameAssertions.kt` | 2,033 | `2da26fa453478d318b3776ccf9bdc366ee19d1319d8646c58f8fc61fab789468` |
 | `app/src/test/java/com/mav/marquee/ui/home/RecoveryLoopTest.kt` | 1,958 | `842f23e12ae967b6697b1cb9de740278d88572c971e99ee5f962b2835af60d9b` |
 | `app/src/test/java/com/mav/marquee/ui/library/LibraryRecoveryTest.kt` | 4,240 | `7e495caa5d01eb197a27f06867cf40124975adcf3d5f70edf3243847493130ac` |
-| `app/src/test/java/com/mav/marquee/ui/library/ScreenNavigationTest.kt` | 30,290 | `61a91695cb0329298eb2ee37f4da5a325494cf94f54f0cd8136e6058f5caf2df` |
+| `app/src/test/java/com/mav/marquee/ui/library/ScreenNavigationTest.kt` | 30,687 | `4a40824b9ef1681803ce48e30028dc08870a63d3a79444d62e5e59868c1d86dc` |
 | `app/src/test/java/com/mav/marquee/ui/library/kit/StreamLabelTest.kt` | 1,370 | `a1411f3a58c0d3badbea4ae33763a0f65af9d7e6f68f1f397923138abae79043` |
 | `app/src/test/resources/home-navigation.json` | 45,066 | `7b84d48f87ab947b3aec1714e8ff37cfcf84c51c1e4bb1bc1ffe285ee70bd54c` |
 | `app/src/test/resources/nav-budget.json` | 28,954 | `0308c970d4150715a91731e33342e75dd7725c363818d21fe3ef82b16f06c6fa` |
