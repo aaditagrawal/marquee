@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 package com.mav.marquee.ui.home
 
 import com.mav.marquee.ui.components.NavWorkTrace
@@ -528,8 +529,13 @@ private fun TopNav(modifier: Modifier, navFocus: FocusRequester) {
             horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically,
         ) {
             NavPill("Home", "nav_home", selected = true, modifier = Modifier.focusRequester(navFocus)) { nav.home() }
-            views.firstOrNull { it.collectionType == "movies" }?.let { v -> NavPill("All Movies", "nav_movies") { nav.push(Route.Library(v.id, v.name, v.collectionType)) } }
-            views.firstOrNull { it.collectionType == "tvshows" }?.let { v -> NavPill("All Shows", "nav_shows") { nav.push(Route.Library(v.id, v.name, v.collectionType)) } }
+            // The views determine which shortcuts to show. Each shortcut spans all libraries of its type.
+            if (views.any { it.collectionType == "movies" }) {
+                NavPill("All Movies", "nav_movies") { nav.push(Route.Library(null, "All Movies", "movies")) }
+            }
+            if (views.any { it.collectionType == "tvshows" }) {
+                NavPill("All Shows", "nav_shows") { nav.push(Route.Library(null, "All Shows", "tvshows")) }
+            }
             NavIcon(Glyph.Search, "nav_search") { nav.push(Route.Search) }
         }
     }

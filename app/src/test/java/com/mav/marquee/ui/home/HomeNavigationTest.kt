@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 package com.mav.marquee.ui.home
 
 import android.app.Application
@@ -130,6 +131,22 @@ class HomeNavigationTest {
             // Deliver Android snapshot invalidations before the next controlled frame.
             // Robolectric does not drive GlobalSnapshotManager's Choreographer loop.
             androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+        }
+    }
+
+    @Test fun allMoviesAndAllShowsSpanMultipleLibrariesOfEachType() {
+        val archives = snapshot.views.map { it.copy(id = "archive-${it.id}", name = "Archive ${it.name}") }
+        compose.runOnIdle { HomeController.snapshot.value = snapshot.copy(views = archives + snapshot.views) }
+        settle()
+        for ((label, type) in listOf("All Movies" to "movies", "All Shows" to "tvshows")) {
+            compose.onNodeWithText(label).assertExists()
+            compose.onNode(hasClickAction() and hasAnyDescendant(hasText(label)) or (hasClickAction() and hasText(label)), useUnmergedTree = false)
+                .performSemanticsAction(SemanticsActions.OnClick) { it() }
+            compose.runOnIdle {
+                assertEquals(Route.Library(null, label, type), navigator.current)
+                navigator.pop()
+            }
+            settle()
         }
     }
 

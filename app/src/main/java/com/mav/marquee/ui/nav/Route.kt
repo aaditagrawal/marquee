@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 package com.mav.marquee.ui.nav
 
 import androidx.compose.runtime.Immutable
@@ -11,8 +12,11 @@ import com.mav.marquee.data.Item
 sealed interface Route {
     data object Login : Route
     data object Home : Route
-    /** A library view; [collectionType] is movies | tvshows | boxsets | playlists | music | null. */
-    data class Library(val viewId: String, val title: String = "", val collectionType: String? = null) : Route
+    /**
+     * A library view with an optional [collectionType] such as movies or tvshows.
+     * Without a [viewId] it shows that type from every library the user can see.
+     */
+    data class Library(val viewId: String?, val title: String = "", val collectionType: String? = null) : Route
     /** Movie / Series / Season / Episode / BoxSet detail. */
     data class Detail(val itemId: String) : Route
     data class Person(val personId: String) : Route
