@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 package com.mav.marquee.ui.library
 
 import android.os.Looper
@@ -23,7 +24,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** Filter lists and failed library pages. */
+/** Filter lists, failed library pages and the pages that span every library. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [30], qualifiers = "sw540dp-w960dp-h540dp-land-television-xhdpi-notouch", application = OfflineApplication::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -67,6 +68,38 @@ class LibraryRecoveryTest {
         repeat(10) { Thread.sleep(20); shadowOf(Looper.getMainLooper()).idle(); model.loadFacets() }
         Assert.assertEquals("Loaded filters are kept for the library", 2, requests("/Genres"))
         Assert.assertEquals(2, requests("/Years"))
+    }
+
+    @Test fun libraryPagesFiltersAndLetterJumpsUseTheSameScope() {
+        val movies = LibraryModel.get(null, "movies")
+        val shows = LibraryModel.get(null, "tvshows")
+        val archive = LibraryModel.get("archive-movies", "movies")
+        Assert.assertNotSame(movies, shows)
+        Assert.assertNotSame(movies, archive)
+        for ((model, type, parentId) in listOf(
+            Triple(movies, "Movie", null),
+            Triple(shows, "Series", null),
+            Triple(archive, "Movie", "archive-movies"),
+        )) {
+            server.libraryRequests.clear()
+            model.reloadIfNeeded()
+            await("The first page loads") { model.itemAt(0) != null }
+            model.loadFacets()
+            model.jump('m')
+            await("Filters and the letter jump load") {
+                !model.jumpBusy && server.libraryRequests.any { it.encodedPath == "/Genres" } &&
+                    server.libraryRequests.any { it.encodedPath == "/Years" }
+            }
+            Assert.assertNull(model.jumpError)
+            val items = server.libraryRequests.filter { it.encodedPath == "/Items" }
+            Assert.assertTrue(items.any { it.queryParameter("nameLessThan") == null })
+            Assert.assertTrue(items.any { it.queryParameter("nameLessThan") == "m" })
+            for (url in server.libraryRequests) {
+                Assert.assertEquals(parentId, url.queryParameter("parentId"))
+                Assert.assertEquals(type, url.queryParameter("includeItemTypes"))
+            }
+            Assert.assertEquals(type, model.itemAt(0)!!.type)
+        }
     }
 
     @Test fun failedLibraryLoadsAndMovesFocusFromRetryWhenTheServerRecovers() {

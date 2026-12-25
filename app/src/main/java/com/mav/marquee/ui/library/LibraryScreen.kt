@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 package com.mav.marquee.ui.library
 
 import com.mav.marquee.ui.library.kit.instantDpad
@@ -125,7 +126,7 @@ internal class LibFilters {
 
 /** Process-lifetime state per library so Back from a detail page restores data, scroll and focus instantly. */
 @Stable
-internal class LibraryModel(val viewId: String, val collectionType: String?) {
+internal class LibraryModel(val viewId: String?, val collectionType: String?) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val filters = LibFilters()
     var total by mutableIntStateOf(-1)
@@ -357,8 +358,8 @@ internal class LibraryModel(val viewId: String, val collectionType: String?) {
             models.values.forEach { it.scope.coroutineContext[Job]?.cancel() }
             models.clear()
         }
-        fun get(viewId: String, collectionType: String?): LibraryModel {
-            val key = Session.userId + ":" + viewId
+        fun get(viewId: String?, collectionType: String?): LibraryModel {
+            val key = Session.userId + ":" + (viewId ?: "all:$collectionType")
             val model = models.remove(key) ?: LibraryModel(viewId, collectionType)
             models[key] = model
             while (models.size > 4) models.remove(models.keys.first())?.scope?.coroutineContext?.get(Job)?.cancel()
@@ -385,9 +386,9 @@ private class MarginBringIntoView(private val margin: Float, private val caption
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun LibraryScreen(viewId: String, title: String, collectionType: String?) {
+fun LibraryScreen(viewId: String?, title: String, collectionType: String?) {
     val nav = LocalNavigator.current
-    val model = remember(viewId) { LibraryModel.get(viewId, collectionType) }
+    val model = remember(viewId, collectionType) { LibraryModel.get(viewId, collectionType) }
     val f = model.filters
     val context = LocalContext.current
     LibraryFocusLayouts.init(context)

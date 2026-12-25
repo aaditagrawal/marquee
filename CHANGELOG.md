@@ -89,6 +89,9 @@ host-side tests.
 
 ### Fixed
 
+- **All Movies and All Shows include every library you can access.** Previously,
+  each shortcut opened only the first matching library in the server's list.
+  All Movies was verified on the reference TV. All Shows was checked offline.
 - **Tall videos are scaled to fit the decoder.** Jellyfin ignores a maximum
   height on its own, so a 2160x3840 video was re-encoded at full size and the TV
   rejected it. Marquee now asks for an exact size when the source is over the
