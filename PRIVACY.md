@@ -19,6 +19,13 @@ with `https://media.example.com/jellyfin`, requests under
 path). If a redirect leads to a different host, port or scheme, OkHttp removes
 the header before following it.
 
+If you change the address in Settings, Marquee first asks the new address for
+its public server ID, without your token. The token is sent there only if the ID
+matches your current server's. Otherwise, or if your current server's ID is not
+known, you have to sign in again. Anyone who can reach your server can read that
+ID, so it tells servers apart but does not prove identity: only enter addresses
+you trust, preferably `https://`.
+
 There are two exceptions, both started by you:
 
 - **Remote trailers.** If the server's metadata lists a remote trailer (usually
@@ -71,7 +78,7 @@ device-to-device transfer.
 
 | Data | Where | Notes |
 |---|---|---|
-| Server URL, access token, user ID, user name | SharedPreferences `marquee_session` | The token is stored **in plain text** in app-private storage. It is not encrypted with the Android Keystore. Sign-out removes the token, user ID and name; the server URL is kept. |
+| Server URL, public server ID, access token, user ID, user name | SharedPreferences `marquee_session` | The token is stored **in plain text** in app-private storage. It is not encrypted with the Android Keystore. Sign-out removes the token, user ID and name; the server URL and ID are kept. |
 | Per-install device ID | SharedPreferences `marquee_session` | A random UUID created on first launch. It is not derived from hardware identifiers. Clearing app data creates a new one. |
 | Playback and display preferences | SharedPreferences `marquee_prefs` | Bitrate cap, preferred audio and subtitle language, subtitle mode, skip intro/credits, autoplay, audio passthrough, diagnostics overlay and image quality. See [docs/architecture/PREFS.md](docs/architecture/PREFS.md). |
 | Recent searches | SharedPreferences `marquee_search` | The search terms you entered recently. |

@@ -11,8 +11,20 @@ internal object TranscodePolicy {
         DeviceProfile.Mode.H264 -> null
     }
 
+    /**
+     * Output size for an HEVC encode, or null when the source already fits. Jellyfin does not scale
+     * a tall source (2160x3840) down when only MaxWidth/MaxHeight are sent, so the decoder rejects
+     * it; an exact Width/Height is honoured.
+     */
+    fun hevcSize(width: Int, height: Int, maxWidth: Int, maxHeight: Int): Pair<Int, Int>? =
+        if (width <= 0 || height <= 0 || (width <= maxWidth && height <= maxHeight)) null
+        else fit(width, height, maxWidth, maxHeight)
+
+    fun h264Size(width: Int, height: Int, maxWidth: Int = 1920, maxHeight: Int = 1080): Pair<Int, Int> =
+        fit(width, height, maxWidth, maxHeight)
+
     /** Never upscale; widths align to macroblocks, visible heights remain even. */
-    fun h264Size(width: Int, height: Int, maxWidth: Int = 1920, maxHeight: Int = 1080): Pair<Int, Int> {
+    private fun fit(width: Int, height: Int, maxWidth: Int, maxHeight: Int): Pair<Int, Int> {
         require(width > 0 && height > 0)
         val scale = min(1.0, min(maxWidth.toDouble() / width, maxHeight.toDouble() / height))
         return (floor(width * scale / 16).toInt().coerceAtLeast(1) * 16) to

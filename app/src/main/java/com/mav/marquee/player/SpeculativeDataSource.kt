@@ -8,7 +8,7 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import java.io.IOException
 
-/** Never opens a second request for the adopted progressive URL. Retry/seek uses the normal HLS fallback. */
+/** Never opens a second request for the adopted progressive URL. Retry/seek negotiates a new stream in PlayerActivity. */
 @UnstableApi
 internal object SpeculativeDataSource {
     class Lease(val resolved: Resolved, val stream: BufferedLiveStream, val cleanup: okhttp3.Request,
@@ -29,7 +29,7 @@ internal object SpeculativeDataSource {
                 val matching = adopted?.takeIf { it.resolved.mediaItem.localConfiguration?.uri == dataSpec.uri }
                 if (matching == null) return upstream.open(dataSpec)
                 synchronized(matching) {
-                    if (matching.claimed || dataSpec.position != 0L) throw IOException("Progressive stream requires HLS recovery")
+                    if (matching.claimed || dataSpec.position != 0L) throw IOException("Progressive stream requires HLS recovery", matching.stream.lastFailure)
                     matching.claimed = true; lease = matching
                 }
                 spec = dataSpec; remaining = dataSpec.length

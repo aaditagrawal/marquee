@@ -66,6 +66,12 @@ but suggestions to improve them are welcome as normal issues.
   certificate stops the sign-in instead of falling back. An attacker who can
   block HTTPS completely can still force that fallback for scheme-less input, so
   type `https://` whenever you can. See [PRIVACY.md](PRIVACY.md#cleartext-http).
+- **Changing the server address trusts the public server ID.** Marquee sends the
+  saved token to a new address only after that address reports the same
+  `/System/Info/Public` ID as the current server. Redirects are not followed, and
+  an `https://` address is not replaced by an `http://` one unless you type
+  `http://`. The ID is public, so a host that copies it could still receive the
+  token if you enter that host's address.
 - **Token storage.** The Jellyfin access token is stored in app-private
   SharedPreferences, not encrypted with the Android Keystore. Other apps cannot
   read it on a non-rooted device, and app backup is disabled. Someone with root

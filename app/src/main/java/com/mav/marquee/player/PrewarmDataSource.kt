@@ -6,7 +6,9 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TransferListener
+import com.mav.marquee.data.awaitRead
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 
@@ -17,23 +19,37 @@ internal object PrewarmBytes {
     private data class Entry(val uri: Uri, val size: Long, val ranges: List<Range>, val expires: Long)
     @Volatile private var entry: Entry? = null
 
-    suspend fun warm(r: Resolved) = withContext(Dispatchers.IO) {
+    private const val HEAD_BYTES = 2 * 1024 * 1024L
+    private const val TAIL_BYTES = 512 * 1024L
+    const val NEXT_ITEM_HEAD_BYTES = 1024 * 1024L
+
+    fun renew(uri: Uri) {
+        entry?.takeIf { it.uri == uri }?.let { entry = it.copy(expires = android.os.SystemClock.elapsedRealtime() + PrewarmTtl.DIRECT_MS) }
+    }
+
+    /** Publishes after each range, so a quick Play can already use the head while the tail is loading. */
+    suspend fun warm(r: Resolved, headBytes: Long = HEAD_BYTES, tail: Boolean = true): Unit = withContext(Dispatchers.IO) {
         if (r.isTranscode) return@withContext
         val size = r.mediaSource.long("Size") ?: return@withContext
         if (size <= 0) return@withContext
         val uri = r.mediaItem.localConfiguration?.uri ?: return@withContext
-        val ranges = listOf(0L to minOf(size, 2 * 1024 * 1024L), maxOf(2 * 1024 * 1024L, size - 512 * 1024L) to size)
-            .filter { it.first < it.second }.mapNotNull { (start, end) ->
-                runCatching {
-                    Env.http.newBuilder().callTimeout(4, java.util.concurrent.TimeUnit.SECONDS).build().newCall(
-                        Request.Builder().url(uri.toString()).header("Range", "bytes=$start-${end - 1}").build()
-                    ).execute().use { response ->
-                        if (response.code != 206 || response.body?.contentLength() != end - start) null
-                        else response.body?.bytes()?.let { Range(start, it) }
-                    }
-                }.getOrNull()
-            }
-        entry = Entry(uri, size, ranges, android.os.SystemClock.elapsedRealtime() + 30_000)
+        val wanted = listOfNotNull(0L to minOf(size, headBytes), if (tail) maxOf(headBytes, size - TAIL_BYTES) to size else null)
+            .filter { it.first < it.second }
+        val ranges = mutableListOf<Range>()
+        for ((start, end) in wanted) {
+            ensureActive()
+            val range = runCatching {
+                Env.http.newBuilder().callTimeout(4, java.util.concurrent.TimeUnit.SECONDS).build().newCall(
+                    Request.Builder().url(uri.toString()).header("Range", "bytes=$start-${end - 1}").build()
+                ).awaitRead { response -> // Cancelling the prewarm also stops the transfer.
+                    if (response.code != 206 || response.body?.contentLength() != end - start) null
+                    else response.body?.bytes()?.let { Range(start, it) }
+                }
+            }.getOrNull() ?: continue
+            ensureActive()
+            ranges += range
+            entry = Entry(uri, size, ranges.toList(), android.os.SystemClock.elapsedRealtime() + PrewarmTtl.DIRECT_MS)
+        }
         android.util.Log.i("MarqueePlayer", "PREWARM bytes item=${r.itemId} bytes=${ranges.sumOf { it.bytes.size }} ranges=${ranges.size}")
     }
 

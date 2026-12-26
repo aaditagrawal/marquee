@@ -28,7 +28,7 @@ private data class PreferenceChoice(val title: String, val labels: List<String>,
 private object SettingsMemory {
     val list = LazyListState()
     val focus = FocusMemory()
-    val keys = listOf("account", "switch", "playback", "bitrate", "audio", "subLang", "subMode", "intro",
+    val keys = listOf("account", "server", "switch", "playback", "bitrate", "audio", "subLang", "subMode", "intro",
         "credits", "next", "diag", "images", "quality", "cache", "about", "licences")
     val controls = keys.filterNot { it == "account" || it == "playback" || it == "images" }
 }
@@ -36,9 +36,20 @@ private val LANG_CODES = listOf("", "eng", "hin", "jpn", "kor", "tam", "tel", "m
 private val LANG_NAMES = listOf("File default", "English", "Hindi", "Japanese", "Korean", "Tamil", "Telugu", "Malayalam", "French", "Spanish", "German", "Italian", "Chinese")
 private val BITRATES = listOf(0, 120_000_000, 80_000_000, 60_000_000, 40_000_000, 20_000_000, 15_000_000, 10_000_000, 8_000_000, 4_000_000, 2_000_000)
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SettingsScreen() {
+    val ctx = LocalContext.current
+    var changingServer by remember { mutableStateOf(false) }
+    if (changingServer) com.mav.marquee.ui.login.LoginScreen(
+        // Explicit target: focus can pass through another row while the screens swap.
+        onCancel = { SettingsMemory.focus.last = "server"; changingServer = false },
+        onChanged = { clearAccountState(ctx) })
+    else SettingsList(onChangeServer = { changingServer = true })
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun SettingsList(onChangeServer: () -> Unit) {
     val ctx = LocalContext.current
     val nav = LocalNavigator.current
     val scope = rememberCoroutineScope()
@@ -137,6 +148,8 @@ fun SettingsScreen() {
                     }
                 }, state = SettingsMemory.list, contentPadding = PaddingValues(horizontal = 2.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     item(key = "account", contentType = "section") { Section("Account") }
+                    // Above "Switch user", which keeps the screen's initial focus.
+                    item(key = "server", contentType = "section") { TvListRow("Change server address", { if (!accountBusy) onChangeServer() }, Modifier.snapListFocus(SettingsMemory.list, "server", SettingsMemory.keys.indexOf("server")).restorable(focus, "server"), subtitle = "Stay signed in when your server moves") }
                     item(key = "switch", contentType = "section") { TvListRow("Switch user", { switchConfirm = true }, Modifier.snapListFocus(SettingsMemory.list, "switch", SettingsMemory.keys.indexOf("switch")).restorable(focus, "switch"), subtitle = if (accountBusy) "Signing out…" else "Choose another profile on this server", busy = accountBusy) }
                     item(key = "playback", contentType = "section") { Section("Playback") }
                     item(key = "bitrate", contentType = "section") { TvListRow("Maximum bitrate", {
@@ -173,20 +186,7 @@ fun SettingsScreen() {
                 try {
                 testPolicy.before("switch")
                 JellyfinRepository.logout()
-                // Drop the previous account's cached Home snapshot, startup art and prepared streams.
-                com.mav.marquee.ui.home.HomeController.reset()
-                discardPreparedPlayback()
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    com.mav.marquee.data.HomeRepository.clear(ctx)
-                    com.mav.marquee.image.StartupArt.clear()
-                    com.mav.marquee.image.HeroArt.clear()
-                }
-                com.mav.marquee.ui.library.LibraryModel.clear()
-                com.mav.marquee.ui.detail.DetailModel.clear()
-                com.mav.marquee.ui.person.PersonModel.clear()
-                ItemCache.clear()
-                SettingsMemory.focus.last = null
-                SettingsMemory.list.scrollToItem(0)
+                clearAccountState(ctx)
                 nav.reset(Route.Login)
                 } catch (e: CancellationException) { throw e }
                 catch (_: Exception) { status = "Couldn't switch users. Try again." }
@@ -225,6 +225,24 @@ fun SettingsScreen() {
 @Composable
 private fun Section(title: String) = KText(title.uppercase(), MarqueeType.Eyebrow, Modifier.padding(start = 16.dp, top = 24.dp, bottom = 12.dp), color = MarqueeColors.TextTertiary)
 private fun skipLabel(v: String) = when(v) { "auto" -> "Automatic"; "off" -> "Off"; else -> "Show button" }
+
+/** Drops the previous account's or address's cached Home snapshot, startup art, prepared streams and open screens. */
+private suspend fun clearAccountState(ctx: android.content.Context) {
+    ServerStatus.reset()
+    com.mav.marquee.ui.home.HomeController.reset()
+    discardPreparedPlayback()
+    withContext(Dispatchers.IO) {
+        HomeRepository.clear(ctx)
+        com.mav.marquee.image.StartupArt.clear()
+        com.mav.marquee.image.HeroArt.clear()
+    }
+    com.mav.marquee.ui.library.LibraryModel.clear()
+    com.mav.marquee.ui.detail.DetailModel.clear()
+    com.mav.marquee.ui.person.PersonModel.clear()
+    ItemCache.clear()
+    SettingsMemory.focus.last = null
+    SettingsMemory.list.requestScrollToItem(0)
+}
 
 private suspend fun clearImages() { MarqueeImages.clearCache() }
 

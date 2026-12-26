@@ -13,8 +13,11 @@ import com.mav.marquee.data.JellyfinRepository
 import com.mav.marquee.data.MediaSource
 import com.mav.marquee.data.MediaStream
 import com.mav.marquee.data.UserData
+import com.mav.marquee.data.isConnectivityFailure
+import com.mav.marquee.ui.library.kit.AUTO_RETRIES
 import com.mav.marquee.ui.library.kit.FocusMemory
 import com.mav.marquee.ui.library.kit.ItemCache
+import com.mav.marquee.ui.library.kit.RecoveryGate
 import com.mav.marquee.ui.library.kit.ScreenApi
 import com.mav.marquee.ui.settings.PlaybackPrefs
 import kotlinx.coroutines.CoroutineScope
@@ -71,7 +74,13 @@ internal class DetailModel(val requestedId: String, private val prefetchEnabled:
     val nextEpisode: Item? get() = nextUp ?: currentEpisodes?.firstOrNull { it.userData?.played != true } ?: currentEpisodes?.firstOrNull()
     val playableItem: Item? get() = item?.takeIf { it.isPlayable } ?: nextEpisode
     val focus = FocusMemory()
+    /** True once the page and its rows have loaded. A failed page stays false, so it loads again on re-entry. */
     private var loaded = false
+    private var incomplete = false
+    private var loadJob: Job? = null
+    private var loadTicket = 0
+    private var rowRetries = 0
+    private val recovery = RecoveryGate()
     var loading by mutableStateOf(false)
         private set
     var playPending by mutableStateOf(false)
@@ -81,11 +90,19 @@ internal class DetailModel(val requestedId: String, private val prefetchEnabled:
     val currentSeason: Item? get() = seasons.getOrNull(seasonIndex)
     val currentEpisodes: List<Item>? get() = currentSeason?.let { episodes[it.id] }
 
-    fun load(ctx: Context, force: Boolean = false) {
-        if (loaded && !force) return
-        loaded = true; loading = true; error = null
+    /** [quiet] keeps the error and its Retry button on screen until there is an answer to replace them. */
+    fun load(ctx: Context, force: Boolean = false, quiet: Boolean = false) {
+        if (!force) {
+            if (loaded) { retryEpisodes(); return }
+            if (loadJob?.isActive == true) return
+        }
+        loadJob?.cancel()
+        recovery.loadStarted()
+        val ticket = ++loadTicket
+        incomplete = false; seriesLoading = false
+        if (!quiet) { loading = true; error = null; rowRetries = 0 }
         val policy = testPolicy ?: com.mav.marquee.ui.library.kit.ScreenTestPolicy.from(ctx).also { testPolicy = it }
-        scope.launch {
+        loadJob = scope.launch {
             try {
                 policy.before("detail")
                 var it = JellyfinRepository.item(requestedId)
@@ -97,13 +114,33 @@ internal class DetailModel(val requestedId: String, private val prefetchEnabled:
                 item = it
                 error = null
                 initChoices(ctx, it)
-                loadRelated(it)
+                loadRelated(it, quiet)
+                loaded = !incomplete
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                error = "The server is unreachable. Check the connection and try again."
-            } finally { loading = false }
+                loaded = false
+                if (!quiet) error = "The server is unreachable. Check the connection and try again."
+            } finally { if (ticket == loadTicket) loading = false }
         }
     }
+
+    /** Collect while the page is visible: each server recovery reloads whatever is still missing, once. */
+    suspend fun watchRecovery(ctx: Context) = recovery.collect(
+        settle = { loadJob?.join(); seasonJob?.join() },
+        retry = {
+            // The title itself failed: always worth another try. Missing rows alone are limited.
+            if (error != null) load(ctx, quiet = true)
+            else if ((!loaded || episodesError != null) && rowRetries < AUTO_RETRIES) {
+                rowRetries++
+                if (loaded) retryEpisodes() else load(ctx, quiet = true)
+            }
+        },
+    )
+
+    /** Null if the request failed. A refusal is final; an unreachable server leaves the page to be loaded again. */
+    private suspend fun <T : Any> attempt(request: suspend () -> T): T? = try { request() }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Exception) { if (e.isConnectivityFailure()) incomplete = true; null }
 
     /** Re-read user data after returning from the player (progress, watched, next up). */
     fun refresh(ctx: Context) {
@@ -117,40 +154,55 @@ internal class DetailModel(val requestedId: String, private val prefetchEnabled:
         }
     }
 
-    private suspend fun loadRelated(it: Item) {
-        val sim = scope.async { runCatching { JellyfinRepository.similar(it.id, 16) }.getOrDefault(emptyList()) }
-        val ext = scope.async { if ((it.specialFeatureCount ?: 0) > 0) runCatching { ScreenApi.specialFeatures(it.id) }.getOrDefault(emptyList()) else emptyList() }
-        val tr = scope.async { if ((it.localTrailerCount ?: 0) > 0) runCatching { ScreenApi.localTrailers(it.id) }.getOrDefault(emptyList()) else emptyList() }
+    /** A row whose request fails keeps what it already shows. */
+    private suspend fun loadRelated(it: Item, quiet: Boolean) {
+        val sim = scope.async { attempt { JellyfinRepository.similar(it.id, 16) } }
+        val ext = scope.async { if ((it.specialFeatureCount ?: 0) > 0) attempt { ScreenApi.specialFeatures(it.id) } else emptyList() }
+        val tr = scope.async { if ((it.localTrailerCount ?: 0) > 0) attempt { ScreenApi.localTrailers(it.id) } else emptyList() }
         when (it.type) {
-            "Series" -> loadSeries(it)
-            "BoxSet", "Playlist" -> children = runCatching { ScreenApi.children(it.id, if (it.type == "BoxSet") "PremiereDate,SortName" else "SortName") }.getOrDefault(emptyList())
-            "MusicAlbum" -> children = runCatching { ScreenApi.children(it.id, "ParentIndexNumber,IndexNumber,SortName") }.getOrDefault(emptyList())
+            "Series" -> loadSeries(it, quiet)
+            "BoxSet", "Playlist" -> attempt { ScreenApi.children(it.id, if (it.type == "BoxSet") "PremiereDate,SortName" else "SortName") }?.let { c -> children = c }
+            "MusicAlbum" -> attempt { ScreenApi.children(it.id, "ParentIndexNumber,IndexNumber,SortName") }?.let { c -> children = c }
         }
-        similar = sim.await(); extras = ext.await(); trailers = tr.await()
+        sim.await()?.let { r -> similar = r }
+        ext.await()?.let { r -> extras = r }
+        tr.await()?.let { r -> trailers = r }
     }
 
-    private suspend fun loadSeries(series: Item) {
-        seriesLoading = true
-        val nu = scope.async { runCatching { JellyfinRepository.nextUp(1, series.id, includeResumable = true).firstOrNull() }.getOrNull() }
-        val ss = runCatching { JellyfinRepository.seasons(series.id) }.getOrDefault(emptyList())
-        val n = nu.await()
-        nextUp = n
-        seasons = ss
-        val target = initialSeasonId ?: n?.seasonId
-        val idx = ss.indexOfFirst { it.id == target }.takeIf { it >= 0 }
-            ?: ss.indexOfFirst { (it.indexNumber ?: 0) >= 1 }.takeIf { it >= 0 } ?: 0
-        if (ss.isNotEmpty()) { seasonIndex = idx; loadEpisodes(ss[idx]) }
+    private suspend fun loadSeries(series: Item, quiet: Boolean) {
+        seriesLoading = !quiet
+        val nu = scope.async { attempt { JellyfinRepository.nextUp(1, series.id, includeResumable = true) } }
+        val ss = attempt { JellyfinRepository.seasons(series.id) }
+        nu.await()?.let { nextUp = it.firstOrNull() }
+        if (ss != null) {
+            // Loading again must not move the viewer off the season they are on.
+            val target = currentSeason?.id ?: initialSeasonId ?: nextUp?.seasonId
+            seasons = ss
+            seasonIndex = ss.indexOfFirst { it.id == target }.takeIf { it >= 0 }
+                ?: ss.indexOfFirst { (it.indexNumber ?: 0) >= 1 }.takeIf { it >= 0 } ?: 0
+        }
+        val season = currentSeason
+        if (season != null) loadEpisodes(season, quiet)
         else episodesError = "No seasons are available. Retry to check the server."
         seriesLoading = false
     }
 
-    private suspend fun loadEpisodes(season: Item) {
-        if (episodes.containsKey(season.id)) return
+    private suspend fun loadEpisodes(season: Item, quiet: Boolean = false) {
+        // The viewer may have moved to another season meanwhile; the message belongs to the one on screen.
+        fun report(message: String?) { if (currentSeason?.id == season.id) episodesError = message }
+        if (episodes.containsKey(season.id)) { report(null); return }
         val sid = item?.id ?: return
-        episodesError = null
-        try { episodes[season.id] = JellyfinRepository.episodes(sid, season.id) }
+        if (!quiet) report(null)
+        try { episodes[season.id] = JellyfinRepository.episodes(sid, season.id); report(null) }
         catch (e: kotlinx.coroutines.CancellationException) { throw e }
-        catch (_: Exception) { episodesError = "Episodes couldn't reach the server. Retry to load this season." }
+        catch (_: Exception) { report("Episodes couldn't reach the server. Retry to load this season.") }
+    }
+
+    /** The page loaded but this season's episodes did not. */
+    private fun retryEpisodes() {
+        val season = currentSeason ?: return
+        if (episodesError == null || seasonJob?.isActive == true) return
+        seasonJob = scope.launch { loadEpisodes(season, quiet = true) }
     }
 
     /** Season tabs select on focus, debounced so fast D-pad travel doesn't fire a request per tab. */
@@ -159,6 +211,7 @@ internal class DetailModel(val requestedId: String, private val prefetchEnabled:
         val season = seasons.getOrNull(i) ?: return
         seasonIndex = i // Highlight and visible episode state change with focus; only I/O dwells.
         episodesError = null
+        rowRetries = 0
         seasonJob?.cancel()
         if (episodes.containsKey(season.id)) return
         seasonJob = scope.launch {

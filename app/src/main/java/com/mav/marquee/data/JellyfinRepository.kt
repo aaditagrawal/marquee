@@ -2,13 +2,17 @@ package com.mav.marquee.data
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
+import java.net.SocketTimeoutException
 
 /** Sort orders accepted by /Items. */
 object SortBy {
@@ -77,19 +81,48 @@ object JellyfinRepository {
 
     // ----------------------------------------------------------------------------------------- core
 
-    private suspend fun <T> call(req: Request, ser: KSerializer<T>): T = withContext(Dispatchers.IO) {
-        http.newCall(req).await().use { r ->
-            if (!r.isSuccessful) throw HttpException(r.code, "HTTP ${r.code} ${req.url.encodedPath}")
-            MarqueeJson.decodeFromString(ser, r.body!!.string())
+    /** Overall deadline for one JSON answer, from queueing to the last byte. */
+    private const val TIMEOUT_MS = 10_000L
+    /** Catalog pages and other long lists. */
+    private const val LARGE_TIMEOUT_MS = 45_000L
+    private const val LARGE_LIMIT = 100
+
+    private class Answer(val code: Int, val body: String)
+
+    /**
+     * Every JSON request goes through here. The deadline is per call because [Session.httpClient] is
+     * shared with images and streaming. [ServerStatus] hears about each outcome except cancellation.
+     */
+    private suspend fun send(req: Request, timeoutMs: Long): Answer {
+        val server = Session.serverUrl
+        val ours = server.isNotEmpty() && Session.isServerUrl("$server/".toHttpUrlOrNull(), req.url)
+        fun report(answered: Boolean) {
+            if (!ours || server != Session.serverUrl) return
+            if (answered) ServerStatus.reachable() else ServerStatus.unreachable()
         }
+        val call = http.newCall(req)
+        val answer = try {
+            withTimeoutOrNull(timeoutMs) {
+                call.awaitRead { r -> Answer(r.code, if (r.isSuccessful) r.body!!.string() else "") }
+            }
+        } catch (e: IOException) {
+            if (!call.isCanceled()) report(answered = false)
+            throw e
+        }
+        if (answer == null) {
+            report(answered = false)
+            throw SocketTimeoutException("No answer in $timeoutMs ms ${req.url.encodedPath}")
+        }
+        report(answered = !isServerAway(answer.code))
+        if (answer.code !in 200..299) throw HttpException(answer.code, "HTTP ${answer.code} ${req.url.encodedPath}")
+        return answer
     }
 
-    private suspend fun exec(req: Request): Int = withContext(Dispatchers.IO) {
-        http.newCall(req).await().use { r ->
-            if (!r.isSuccessful) throw HttpException(r.code, "HTTP ${r.code} ${req.url.encodedPath}")
-            r.code
-        }
+    private suspend fun <T> call(req: Request, ser: KSerializer<T>, timeoutMs: Long = TIMEOUT_MS): T = withContext(Dispatchers.IO) {
+        MarqueeJson.decodeFromString(ser, send(req, timeoutMs).body)
     }
+
+    private suspend fun exec(req: Request): Int = withContext(Dispatchers.IO) { send(req, TIMEOUT_MS).code }
 
     private fun HttpUrl.Builder.images(limit: Int = 1) = q("enableImageTypes", IMG).q("imageTypeLimit", limit)
 
@@ -115,9 +148,7 @@ object JellyfinRepository {
     }
 
     suspend fun quickConnectEnabled(): Boolean = runCatching {
-        withContext(Dispatchers.IO) {
-            http.newCall(get(url(base, "/QuickConnect/Enabled"))).await().use { it.body!!.string().trim() == "true" }
-        }
+        withContext(Dispatchers.IO) { send(get(url(base, "/QuickConnect/Enabled")), TIMEOUT_MS).body.trim() == "true" }
     }.getOrDefault(false)
 
     /** Starts Quick Connect; show [QuickConnectState.code] to the user, keep [QuickConnectState.secret] private. */
@@ -182,7 +213,7 @@ object JellyfinRepository {
         q("enableTotalRecordCount", query.enableTotalRecordCount)
         if (lean) { q("enableImages", false); q("enableUserData", false) }
         else images()
-    }), ItemsResult.serializer())
+    }), ItemsResult.serializer(), if ((query.limit ?: Int.MAX_VALUE) > LARGE_LIMIT) LARGE_TIMEOUT_MS else TIMEOUT_MS)
 
     /** Continue Watching (video). */
     suspend fun resume(limit: Int = 16, parentId: String? = null): List<Item> = call(get(url(base, "/UserItems/Resume") {
