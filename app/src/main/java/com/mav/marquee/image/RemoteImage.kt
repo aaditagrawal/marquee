@@ -27,8 +27,8 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
@@ -61,14 +61,14 @@ fun RemoteImage(
     fallbackText: String? = "Artwork unavailable",
 ) {
     val st = remember(url) { ImgState(url?.let(MarqueeImages::cached)) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     if (url != null) LaunchedEffect(url) {
         if (st.image.value != null) return@LaunchedEffect
         if (blurHash != null && opaque) st.placeholder.value = withContext(Dispatchers.Default) { MarqueeImages.blurHash(blurHash)?.asImageBitmap() }
-        val bmp = try { MarqueeImages.load(url, opaque) }
-            catch (e: CancellationException) { throw e }
-            catch (_: Exception) { null }
-        if (bmp == null) { st.failed.value = true; return@LaunchedEffect }
+        // A failed tile stays as it is until a retry succeeds, then becomes the image in one draw.
+        val bmp = retryOnRecovery(lifecycle, onFailed = { st.failed.value = true }) { MarqueeImages.load(url, opaque) }
         st.image.value = bmp.asImageBitmap()
+        st.failed.value = false
     }
     Box(modifier.semantics { if (st.failed.value) stateDescription = "Artwork unavailable" }) {
     Spacer(Modifier.fillMaxSize().drawBehind {

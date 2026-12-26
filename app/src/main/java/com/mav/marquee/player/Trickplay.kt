@@ -36,7 +36,7 @@ internal class Trickplay private constructor(
         val tile = idx / perTile
         val inTile = idx % perTile
         val bytes = tiles.get(tile) ?: runCatching {
-            Env.http.newCall(
+            Env.http.newBuilder().callTimeout(5, java.util.concurrent.TimeUnit.SECONDS).build().newCall(
                 Request.Builder()
                     .url("${Env.serverUrl}/Videos/$itemId/Trickplay/$width/$tile.jpg?mediaSourceId=$mediaSourceId")
                     .build(),

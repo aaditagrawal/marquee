@@ -51,7 +51,7 @@ its authorization prompt. Find the device serial with `adb devices`, then instal
 ```sh
 adb connect <tv-address>:5555                 # only for network debugging
 adb -s <device> install -r app/build/outputs/apk/debug/app-debug.apk
-# or, with ABI and installed-bytes checks:
+# or, with ABI and installed-bytes checks, and full compilation for faster starts:
 tools/install-apk.sh --serial <device> --apk app/build/outputs/apk/debug/app-debug.apk
 ```
 
@@ -107,6 +107,8 @@ token and media cross the network unencrypted, and the sign-in screen says so
   cast, *More like this*, extras and trailers. Pick the version, audio track and
   subtitles before playing. Mark as watched or favourite.
 - Person pages, and search across titles and people with recent searches.
+- Change the server address from Settings when your server moves. You stay
+  signed in if it is the same server.
 - Switch user or sign out from Settings, which also lists the bundled
   open-source licences.
 

@@ -99,6 +99,9 @@ class ScreenNavigationTest {
                 cpuNanos = bean.currentThreadCpuTime - cpu
                 keyCpuNanos = appKeyCpuNanos
                 compose.activity.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, key.nativeKeyCode, 0))
+                // As in HomeNavigationTest: Robolectric does not reliably drive GlobalSnapshotManager, so without
+                // this the redraw can land one frame late, depending on which tests ran before.
+                androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
             }
             compose.mainClock.advanceTimeByFrame(); compose.waitForIdle()
             val ticks = 1
@@ -457,7 +460,8 @@ class ScreenNavigationTest {
             keyboardMode(); DetailScreen(OfflineFixtures.SERIES_ID)
         } }
         compose.waitForIdle()
-        compose.runOnIdle { model.focus.focus("play") }
+        compose.runOnIdle { model.focus.focus("play"); androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications() }
+        compose.waitForIdle()
         compose.mainClock.autoAdvance = false
         val forward = listOf("ep_", "child_", "cast_", "sim_", "extra_")
         for ((i, prefix) in forward.withIndex()) {

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 package com.mav.marquee.ui.library
 
 import com.mav.marquee.ui.library.kit.instantDpad
@@ -72,7 +73,10 @@ import com.mav.marquee.ui.library.kit.KitIcons
 import com.mav.marquee.ui.library.kit.PosterCard
 import com.mav.marquee.ui.library.kit.ScreenApi
 import com.mav.marquee.ui.library.kit.TvChip
+import com.mav.marquee.ui.library.kit.AUTO_RETRIES
+import com.mav.marquee.ui.library.kit.RecoveryGate
 import com.mav.marquee.ui.library.kit.TvListRow
+import com.mav.marquee.ui.library.kit.WhileVisible
 import com.mav.marquee.ui.library.kit.formatRuntime
 import com.mav.marquee.ui.library.kit.rememberFocusFlag
 import com.mav.marquee.ui.library.kit.trackFocus
@@ -122,7 +126,7 @@ internal class LibFilters {
 
 /** Process-lifetime state per library so Back from a detail page restores data, scroll and focus instantly. */
 @Stable
-internal class LibraryModel(val viewId: String, val collectionType: String?) {
+internal class LibraryModel(val viewId: String?, val collectionType: String?) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val filters = LibFilters()
     var total by mutableIntStateOf(-1)
@@ -148,6 +152,13 @@ internal class LibraryModel(val viewId: String, val collectionType: String?) {
     var testPolicy: com.mav.marquee.ui.library.kit.ScreenTestPolicy? = null
     var genres by mutableStateOf<List<String>>(emptyList())
     var decades by mutableStateOf<List<Int>>(emptyList())
+    private var genresLoaded = false
+    private var decadesLoaded = false
+    private var facetsJob: Job? = null
+    private var facetRetries = 0
+    private val recovery = RecoveryGate()
+    /** The full-page Retry button has focus; it needs a new home when the grid replaces it. */
+    var retryFocused = false
 
     val types: List<String>? = when (collectionType) {
         "movies" -> listOf("Movie"); "tvshows" -> listOf("Series"); "boxsets" -> listOf("BoxSet")
@@ -176,8 +187,13 @@ internal class LibraryModel(val viewId: String, val collectionType: String?) {
     /** (Re)load from page 0 if the filter signature changed. */
     fun reloadIfNeeded(): Boolean {
         val sig = filters.signature()
-        if (sig == signature && (total >= 0 || inflight.isNotEmpty())) return false
+        if (sig == signature && (total >= 0 || inflight.isNotEmpty())) {
+            // Coming back to a page whose first items failed while scrolled: fetch them, keep the position.
+            if (error != null) load(0)
+            return false
+        }
         signature = sig
+        recovery.loadStarted()
         inflight.values.forEach { it.cancel() }; inflight.clear()
         randomIds = null
         cancelPrefetch()
@@ -265,6 +281,11 @@ internal class LibraryModel(val viewId: String, val collectionType: String?) {
                 if (page == 0 && shuffledPage == null) total = r.totalRecordCount
                 val loaded = if (shuffledPage == null) r.items else r.items.associateBy { it.id }.let { byId -> shuffledPage.mapNotNull(byId::get) }
                 pages[page] = loaded
+                if (page == 0 && error != null) {
+                    error = null
+                    if (retryFocused && total > 0) jumpTo = lastFocusedIndex.coerceIn(0, total - 1)
+                    retryFocused = false
+                }
                 scope.launch { LibraryFocusLayouts.warm(loaded) }
                 pageErrors.remove(page)
                 schedulePrefetch()
@@ -282,15 +303,38 @@ internal class LibraryModel(val viewId: String, val collectionType: String?) {
 
     fun retry() { signature = ""; reloadIfNeeded(); jumpTo = 0 }
 
+    /**
+     * Collect while the page is visible: each server recovery fetches what is still missing, once. The error and
+     * its Retry button stay until the first page arrives, so nothing moves if the server fails again.
+     */
+    suspend fun watchRecovery() = recovery.collect(
+        // Twice: a shuffled library finishes its id list first and only then starts page 0.
+        settle = { repeat(2) { inflight.values.toList().forEach { it.join() } }; facetsJob?.join() },
+        retry = {
+            if (error != null) load(0)
+            else if (pageErrors.isNotEmpty()) ensure(viewportFirst, viewportLast)
+            if (total >= 0 && !(genresLoaded && decadesLoaded) && facetRetries < AUTO_RETRIES) { facetRetries++; loadFacets() }
+        },
+    )
+
+    /** Genres and decades for the filter sheet, fetched together and kept. Whichever failed is fetched on the next call. */
     fun loadFacets() {
-        if (genres.isNotEmpty()) return
-        scope.launch {
-            runCatching { JellyfinRepository.genres(viewId, types) }.onSuccess { genres = it.map { g -> g.name } }
-            runCatching { ScreenApi.yearsInLibrary(viewId, types) }.onSuccess { ys ->
-                decades = ys.map { it / 10 * 10 }.distinct().sortedDescending()
+        if (genresLoaded && decadesLoaded || facetsJob?.isActive == true) return
+        facetsJob = scope.launch {
+            if (!genresLoaded) launch {
+                facet { JellyfinRepository.genres(viewId, types) }?.let { genres = it.map { g -> g.name }; genresLoaded = true }
+            }
+            if (!decadesLoaded) launch {
+                facet { ScreenApi.yearsInLibrary(viewId, types) }?.let { ys ->
+                    decades = ys.map { it / 10 * 10 }.distinct().sortedDescending(); decadesLoaded = true
+                }
             }
         }
     }
+
+    private suspend fun <T : Any> facet(request: suspend () -> T): T? = try { request() }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) { null }
 
     fun jump(letter: Char) {
         if (total <= 0) return
@@ -314,8 +358,8 @@ internal class LibraryModel(val viewId: String, val collectionType: String?) {
             models.values.forEach { it.scope.coroutineContext[Job]?.cancel() }
             models.clear()
         }
-        fun get(viewId: String, collectionType: String?): LibraryModel {
-            val key = Session.userId + ":" + viewId
+        fun get(viewId: String?, collectionType: String?): LibraryModel {
+            val key = Session.userId + ":" + (viewId ?: "all:$collectionType")
             val model = models.remove(key) ?: LibraryModel(viewId, collectionType)
             models[key] = model
             while (models.size > 4) models.remove(models.keys.first())?.scope?.coroutineContext?.get(Job)?.cancel()
@@ -342,9 +386,9 @@ private class MarginBringIntoView(private val margin: Float, private val caption
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun LibraryScreen(viewId: String, title: String, collectionType: String?) {
+fun LibraryScreen(viewId: String?, title: String, collectionType: String?) {
     val nav = LocalNavigator.current
-    val model = remember(viewId) { LibraryModel.get(viewId, collectionType) }
+    val model = remember(viewId, collectionType) { LibraryModel.get(viewId, collectionType) }
     val f = model.filters
     val context = LocalContext.current
     LibraryFocusLayouts.init(context)
@@ -381,6 +425,11 @@ fun LibraryScreen(viewId: String, title: String, collectionType: String?) {
         else LazyGridState(model.scrollIndex, model.scrollOffset, NoopGridPrefetch)
     }
     LaunchedEffect(f.signature()) { if (model.reloadIfNeeded()) { if (rowGrid) rowState.requestScrollToItem(0) else gridState.scrollToItem(0) } }
+    WhileVisible(model) { model.watchRecovery() }
+    // The filter sheet's lists, once the first page and its artwork have had the network to themselves.
+    LaunchedEffect(model, model.total >= 0) {
+        if (model.total >= 0) { delay(700); model.loadFacets() }
+    }
     LaunchedEffect(gridState, rowGrid) {
         if (rowGrid) return@LaunchedEffect
         snapshotFlow { gridState.layoutInfo.visibleItemsInfo.let { v -> (v.firstOrNull()?.index ?: 0) to (v.lastOrNull()?.index ?: 0) } }
@@ -441,7 +490,8 @@ fun LibraryScreen(viewId: String, title: String, collectionType: String?) {
                         model.error != null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 KText(model.error!!, MarqueeType.Body, color = MarqueeColors.TextSecondary)
-                                Spacer(Modifier.height(16.dp)); TvChip("Retry", { model.retry() }, Modifier.focusRequester(retryFr))
+                                Spacer(Modifier.height(16.dp)); TvChip("Retry", { model.retry() },
+                                    Modifier.focusRequester(retryFr).onFocusChanged { model.retryFocused = it.hasFocus })
                             }
                         }
                         total == 0 -> Message(if (f.activeCount > 0) "Nothing matches these filters." else "This library is empty.", onRetry = { model.retry() })

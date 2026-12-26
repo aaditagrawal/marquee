@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import com.mav.marquee.image.HeroArt
 import com.mav.marquee.image.ImageFit
 import com.mav.marquee.image.drawFitted
+import com.mav.marquee.image.retryOnRecovery
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -63,6 +64,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.mav.marquee.data.ImageUrls
 import com.mav.marquee.data.Item
 import com.mav.marquee.ui.library.kit.BadgeRow
@@ -83,6 +85,7 @@ import com.mav.marquee.ui.library.kit.TvButton
 import com.mav.marquee.ui.library.kit.TvChip
 import com.mav.marquee.ui.library.kit.TvIconButton
 import com.mav.marquee.ui.library.kit.WatchedBadges
+import com.mav.marquee.ui.library.kit.WhileVisible
 import com.mav.marquee.ui.library.kit.backdropBlurHash
 import com.mav.marquee.ui.library.kit.cardOverlays
 import com.mav.marquee.ui.library.kit.traceScreenMeasure
@@ -134,6 +137,7 @@ fun DetailScreen(itemId: String) {
     }
 
     LaunchedEffect(model) { model.load(ctx) }
+    WhileVisible(model) { model.watchRecovery(ctx) }
     LaunchedEffect(model.mutationError) {
         model.mutationError?.let { android.widget.Toast.makeText(ctx, it, android.widget.Toast.LENGTH_SHORT).show() }
     }
@@ -228,7 +232,25 @@ fun DetailScreen(itemId: String) {
     val warmItem = model.playableItem
     LaunchedEffect(warmItem?.id, model.sourceIndex, model.audioIndex, model.subtitleIndex) { warmItem?.let { DetailPrewarm.prewarm(ctx, model) } }
     LaunchedEffect(model.item != null) {
-        model.item?.let { model.focus.arm(if (it.isPlayable || it.type == "Series") "play" else "watched") }
+        model.item?.let {
+            val first = if (it.isPlayable || it.type == "Series") "play" else "watched"
+            // The full-page Retry button is gone once the title loads.
+            if (model.focus.last == "retry") model.focus.focus(first) else model.focus.arm(first)
+        }
+    }
+    // A focused Retry button disappears when its section loads: hand focus to what replaced it, and only then.
+    LaunchedEffect(model.error) {
+        if (model.error == null && model.focus.last == "hero_retry") model.focus.focus("play")
+    }
+    LaunchedEffect(model.seasons.isEmpty(), model.seriesLoading) {
+        if (model.focus.last == "seasons_retry" && !model.seriesLoading) {
+            if (model.seasons.isEmpty()) model.focus.focus("seasons_retry")
+            else if (model.seasons.size == 1) focusEpisodes(model)
+            else model.currentSeason?.let { model.focus.focus("season_" + it.id) }
+        }
+    }
+    LaunchedEffect(model.episodesError) {
+        if (model.episodesError == null && model.focus.last == "ep_retry") focusEpisodes(model)
     }
 }
 
@@ -240,8 +262,12 @@ private val PERSON_TYPES = setOf("Actor", "Director", "Writer", "GuestStar", "Pr
 private fun Backdrop(item: Item?, list: LazyListState) {
     val url = item?.let { ImageUrls.backdrop(it, 1280, 720) }
     val art = remember(url) { mutableStateOf(url?.let { HeroArt.cached(it)?.asImageBitmap() }) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(url) {
-        if (url != null) art.value = runCatching { HeroArt.load(url)?.asImageBitmap() }.getOrNull()
+        if (url != null && art.value == null) art.value = retryOnRecovery(lifecycle) {
+            // A bitmap that doesn't fit in memory must leave the raw backdrop, not crash the page.
+            try { HeroArt.load(url) } catch (_: OutOfMemoryError) { null }
+        }.asImageBitmap()
     }
     val headerPx = with(LocalDensity.current) { (if (item?.type == "Series") 352.dp else 540.dp).toPx() }
     // The full-resolution hero is already scrimmed on a worker, matching Home.
@@ -324,7 +350,8 @@ private fun Hero(model: DetailModel, item: Item, onSheet: (Sheet) -> Unit) {
             Actions(model, item, onSheet)
             if (model.error != null) {
                 Spacer(Modifier.height(8.dp))
-                TvButton("Server unreachable · Retry", { model.load(ctx, force = true) }, busy = model.loading)
+                TvButton("Server unreachable · Retry", { model.load(ctx, force = true) }, busy = model.loading,
+                    modifier = Modifier.restorable(model.focus, "hero_retry"))
             }
             if (item.isPlayable && item.type != "Audio") TrackChips(model, item, onSheet)
         }
@@ -511,7 +538,7 @@ private fun SeasonsLoading(model: DetailModel, ctx: Context) {
             Spacer(Modifier.height(12.dp)); KText("Loading seasons…", MarqueeType.Meta, color = MarqueeColors.TextSecondary)
         } else {
             KText(model.episodesError ?: "No episodes listed.", MarqueeType.Body, color = MarqueeColors.TextSecondary)
-            Spacer(Modifier.height(16.dp)); TvButton("Retry", { model.load(ctx, force = true) })
+            Spacer(Modifier.height(16.dp)); TvButton("Retry", { model.load(ctx, force = true) }, Modifier.restorable(model.focus, "seasons_retry"))
         }
     }
 }

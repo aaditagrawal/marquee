@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 package com.mav.marquee.ui.home
 
 import android.app.Application
@@ -130,6 +131,22 @@ class HomeNavigationTest {
             // Deliver Android snapshot invalidations before the next controlled frame.
             // Robolectric does not drive GlobalSnapshotManager's Choreographer loop.
             androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+        }
+    }
+
+    @Test fun allMoviesAndAllShowsSpanMultipleLibrariesOfEachType() {
+        val archives = snapshot.views.map { it.copy(id = "archive-${it.id}", name = "Archive ${it.name}") }
+        compose.runOnIdle { HomeController.snapshot.value = snapshot.copy(views = archives + snapshot.views) }
+        settle()
+        for ((label, type) in listOf("All Movies" to "movies", "All Shows" to "tvshows")) {
+            compose.onNodeWithText(label).assertExists()
+            compose.onNode(hasClickAction() and hasAnyDescendant(hasText(label)) or (hasClickAction() and hasText(label)), useUnmergedTree = false)
+                .performSemanticsAction(SemanticsActions.OnClick) { it() }
+            compose.runOnIdle {
+                assertEquals(Route.Library(null, label, type), navigator.current)
+                navigator.pop()
+            }
+            settle()
         }
     }
 
@@ -331,6 +348,34 @@ class HomeNavigationTest {
         assertEquals(snapshot.rows.first().key, focused()?.first)
         compose.onNode(isFocused() and hasAnyAncestor(hasTestTag("home/${focused()!!.first}/${focused()!!.second}")),
             useUnmergedTree = true).assertExists()
+    }
+
+    @Test fun refreshedRowsKeepFocusOnTheSameCardInTheSamePlace() {
+        fun focusedCard() = compose.onNode(isFocused() and hasAnyAncestor(hasTestTag("home/${focused()!!.first}/${focused()!!.second}")),
+            useUnmergedTree = true).fetchSemanticsNode()
+        dispatch(KeyEvent.KEYCODE_DPAD_DOWN); settle()
+        repeat(4) { dispatch(KeyEvent.KEYCODE_DPAD_RIGHT); settle() }
+        val selected = requireNotNull(focused())
+        val before = focusedCard()
+        val place = before.boundsInRoot // The node reports its current position, so keep the old one.
+        val row = snapshot.rows[1]
+        val added = row.items.first().copy(id = "added", name = "Added")
+        val shelf = snapshot.rows.first().copy(key = "new-shelf", title = "New shelf")
+        compose.runOnIdle {
+            HomeController.set(snapshot.copy(userId = Session.userId,
+                rows = listOf(shelf, snapshot.rows.first(), row.copy(items = listOf(added) + row.items)) + snapshot.rows.drop(2)))
+            androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+        }
+        compose.mainClock.advanceTimeByFrame(); compose.waitForIdle()
+        assertEquals(selected, focused())
+        val after = focusedCard()
+        assertEquals("the focused node was not replaced", before.id, after.id)
+        assertEquals(place, after.boundsInRoot)
+        assertEquals(2, HomeController.column.firstVisibleItemIndex)
+        dispatch(KeyEvent.KEYCODE_DPAD_LEFT)
+        compose.mainClock.advanceTimeByFrame(); compose.waitForIdle()
+        assertEquals(row.key to row.items[row.items.indexOfFirst { it.id == selected.second } - 1].id, focused())
+        focusedCard()
     }
 
     @Test fun isolatedScrollFinishesInExactlyOneFrameWithNoAnimationWork() {

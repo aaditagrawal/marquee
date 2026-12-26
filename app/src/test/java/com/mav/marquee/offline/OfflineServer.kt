@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 package com.mav.marquee.offline
 
 import android.content.Context
@@ -11,6 +12,7 @@ import com.mav.marquee.ui.detail.DetailModel
 import com.mav.marquee.ui.library.LibraryModel
 import com.mav.marquee.R
 import androidx.core.content.res.ResourcesCompat
+import okhttp3.HttpUrl
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -23,6 +25,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 class OfflineServer(private val context: Context) : AutoCloseable {
     private val server = MockWebServer()
     val requests = CopyOnWriteArrayList<String>()
+    val libraryRequests = CopyOnWriteArrayList<HttpUrl>()
     @Volatile var fail = false
     @Volatile var delayMs = 0L
     @Volatile var holdData = false
@@ -41,6 +44,7 @@ class OfflineServer(private val context: Context) : AutoCloseable {
                 val path = u.encodedPath
                 requests += path
                 require(u.host in setOf("localhost", "127.0.0.1"))
+                if (path == "/Items" || path == "/Genres" || path == "/Years") libraryRequests += u
                 if (request.method != "GET") return MockResponse().setResponseCode(405)
                 if ("/Images/" in path) {
                     if (failImages) return MockResponse().setResponseCode(404)

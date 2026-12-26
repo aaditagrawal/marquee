@@ -1,6 +1,8 @@
 package com.mav.marquee.player
 
+import com.mav.marquee.data.ServerStatus
 import com.mav.marquee.data.Session
+import com.mav.marquee.data.isUnreachable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -45,12 +47,42 @@ internal object JfApi {
     private val JSON = "application/json".toMediaType()
 
     private suspend fun call(req: Request): JsonElement? = withContext(Dispatchers.IO) {
-        Env.http.newBuilder().callTimeout(10, java.util.concurrent.TimeUnit.SECONDS).build().newCall(req).execute().use { r ->
-            if (!r.isSuccessful) throw JfHttpException(r.code, "HTTP ${r.code} ${req.method} ${req.url.encodedPath}")
-            val body = r.body?.string().orEmpty()
-            if (body.isBlank()) null else json.parseToJsonElement(body)
+        try {
+            Env.http.newBuilder().callTimeout(10, java.util.concurrent.TimeUnit.SECONDS).build().newCall(req).execute().use { r ->
+                if (!r.isSuccessful) throw JfHttpException(r.code, "HTTP ${r.code} ${req.method} ${req.url.encodedPath}")
+                ServerStatus.reachable()
+                val body = r.body?.string().orEmpty()
+                if (body.isBlank()) null else json.parseToJsonElement(body)
+            }
+        } catch (e: IOException) {
+            if (e.isUnreachable()) ServerStatus.unreachable()
+            throw e
         }
     }
+
+    /**
+     * One cheap unauthenticated request on a fresh connection, so a socket that died with the network
+     * cannot answer for the server. A starting server (or a proxy in front of a stopped one) says 5xx:
+     * that counts as not back yet.
+     */
+    suspend fun serverAnswers(): Boolean = withContext(Dispatchers.IO) {
+        try {
+            Env.http.newBuilder()
+                .connectionPool(okhttp3.ConnectionPool(0, 1, java.util.concurrent.TimeUnit.SECONDS))
+                .connectTimeout(3, java.util.concurrent.TimeUnit.SECONDS)
+                .callTimeout(4, java.util.concurrent.TimeUnit.SECONDS).build()
+                .newCall(Request.Builder().url(url("/System/Info/Public")).get().build()).execute().use { r ->
+                    if (r.isSuccessful) ServerStatus.reachable()
+                    r.code < 500
+                }
+        } catch (e: Exception) {
+            if (e is IOException) ServerStatus.unreachable()
+            false
+        }
+    }
+
+    /** After an outage, idle keep-alive sockets may be dead without knowing it. */
+    suspend fun dropIdleConnections() = withContext(Dispatchers.IO) { Env.http.connectionPool.evictAll() }
 
     private fun url(path: String) = Env.serverUrl + path
 

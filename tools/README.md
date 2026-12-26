@@ -6,7 +6,7 @@ to act on.
 
 | Tool | What it does | Touches a device? |
 |---|---|---|
-| [`install-apk.sh`](install-apk.sh) `--serial S --apk FILE [--compile-speed] [--launch]` | Installs one APK on one ADB device. It checks the APK's native ABIs against the device, verifies the installed bytes by SHA-256, and warns about debuggable builds. If asked, it AOT-compiles (`speed`) and launches. | Yes: install only. It changes no settings and uninstalls nothing. |
+| [`install-apk.sh`](install-apk.sh) `--serial S --apk FILE [--no-compile] [--launch]` | Installs one APK on one ADB device. It checks the APK's native ABIs against the device, verifies the installed bytes by SHA-256, and warns about debuggable builds. It then AOT-compiles the app (`speed`) unless given `--no-compile`, and launches it if asked. | Yes: install and compile only. It changes no settings and uninstalls nothing. Compiling uses CPU, so do not run it during playback. |
 | [`device-capabilities.sh`](device-capabilities.sh) `--serial S [--out FILE]` | Read-only report of decoders, display/HDR modes, ABIs, page size and memory limits, for bug reports and capability work. | Yes: read-only `getprop`, `dumpsys` and `cat` of the codec XML. |
 | [`check-motion.sh`](check-motion.sh) `[dir…]` | Fails if app sources use Compose animation APIs (see [docs/architecture/MOTION_ALLOWLIST.md](../docs/architecture/MOTION_ALLOWLIST.md)). Runs in CI. | No |
 | [`third_party_notices.py`](third_party_notices.py) `REPORT [--write]` | Regenerates the dependency table in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) from Gradle's resolved release classpath and the POMs in the Gradle cache. It also copies the file into the APK assets. | No |

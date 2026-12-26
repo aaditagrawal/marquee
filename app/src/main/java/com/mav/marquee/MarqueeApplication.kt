@@ -1,6 +1,8 @@
 package com.mav.marquee
 
+import android.app.Activity
 import android.app.Application
+import android.os.Bundle
 import com.mav.marquee.data.Session
 import com.mav.marquee.data.ImageUrls
 import com.mav.marquee.image.MarqueeImages
@@ -23,6 +25,21 @@ class MarqueeApplication : Application() {
         HomePerf.stage("session-ready")
         // Start reading the Home snapshot + the network refresh before the Activity is even created.
         HomeController.preload(this)
+        registerActivityLifecycleCallbacks(playerWatcher)
+    }
+
+    /**
+     * The only other activity is the player. It sends its final progress in onStop, before this callback and
+     * after MainActivity has resumed, so onStop is the moment Continue Watching becomes worth asking for.
+     */
+    private val playerWatcher = object : Application.ActivityLifecycleCallbacks {
+        override fun onActivityStarted(activity: Activity) { if (activity !is MainActivity) HomeController.playbackStarted() }
+        override fun onActivityStopped(activity: Activity) { if (activity !is MainActivity) HomeController.playbackStopped(this@MarqueeApplication) }
+        override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
+        override fun onActivityResumed(activity: Activity) {}
+        override fun onActivityPaused(activity: Activity) {}
+        override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
+        override fun onActivityDestroyed(activity: Activity) {}
     }
 
     override fun onTrimMemory(level: Int) {
