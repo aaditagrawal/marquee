@@ -182,7 +182,7 @@ dependencies {
     testImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.1")
-    testImplementation("com.squareup.okhttp3:okhttp-tls:4.12.1")
+    testImplementation("com.squareup.okhttp3:okhttp-tls:5.5.1")
     testImplementation("io.github.takahirom.roborazzi:roborazzi:1.84.0")
     testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.84.0")
     val composeBom = platform("androidx.compose:compose-bom:2026.06.01")
